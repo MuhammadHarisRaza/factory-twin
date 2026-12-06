@@ -31,6 +31,8 @@ import { ScenarioLog } from '../pages/scenarios/ScenarioLog';
 import '../pages/scenarios/actions';
 import '../pages/scenarios/scenarios.css';
 import { useApp } from './store';
+import { CanWrite } from '../auth/CanWrite';
+import { useCan } from '../auth/store';
 
 const GROUPS: CatalogueGroup[] = ['production', 'quality', 'logistics'];
 
@@ -42,7 +44,9 @@ const WINDOWS: { value: WindowMode; label: string }[] = [
 
 export function ScenarioDrawer() {
   const open = useApp((s) => s.scenariosOpen);
-  if (!open) return null;
+  // The panel needs scenarios:read; starting, stopping or skipping needs scenarios:write (PolyX).
+  const allowed = useCan('scenarios');
+  if (!open || !allowed) return null;
   return <ScenarioPanel />;
 }
 
@@ -127,23 +131,25 @@ function ScenarioPanel() {
         </div>
         <Tabs label="Scenario panel" value={tab} options={tabs} onChange={setTab} />
         <div className="drawer-b" ref={bodyRef} role="tabpanel" aria-label={tabs.find((t) => t.value === tab)?.label}>
-          <p className="scn-intro">
-            Scenarios are <b>simulated inputs</b> that start at the current plant time. They change only the simulation — nothing is sent to equipment — and every
-            workspace, 3D state, event, report and KPI reads the same changed state.
-          </p>
-          {tab === 'demos' && <DemosTab onNavigate={close} />}
-          {tab === 'catalogue' && <CatalogueTab onNavigate={close} />}
-          {tab === 'active' && (
-            <>
-              <ActiveScenarios />
-              <h3 className="scnl-title">
-                Scenario log <span className="muted num">· {d.logged} since the last reset</span>
-              </h3>
-              <ScenarioLog onNavigate={close} />
-            </>
-          )}
-          {tab === 'impact' && <ImpactTab />}
-          {tab === 'guide' && <PresenterGuide onNavigate={close} onGoToReset={goToReset} />}
+          <CanWrite module="scenarios">
+            <p className="scn-intro">
+              Scenarios are <b>simulated inputs</b> that start at the current plant time. They change only the simulation — nothing is sent to equipment — and every
+              workspace, 3D state, event, report and KPI reads the same changed state.
+            </p>
+            {tab === 'demos' && <DemosTab onNavigate={close} />}
+            {tab === 'catalogue' && <CatalogueTab onNavigate={close} />}
+            {tab === 'active' && (
+              <>
+                <ActiveScenarios />
+                <h3 className="scnl-title">
+                  Scenario log <span className="muted num">· {d.logged} since the last reset</span>
+                </h3>
+                <ScenarioLog onNavigate={close} />
+              </>
+            )}
+            {tab === 'impact' && <ImpactTab />}
+            {tab === 'guide' && <PresenterGuide onNavigate={close} onGoToReset={goToReset} />}
+          </CanWrite>
         </div>
       </aside>
     </>

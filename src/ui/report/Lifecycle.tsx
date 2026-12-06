@@ -11,6 +11,7 @@ import { canResolve, type LifecycleResult } from '../../sim/events';
 import { useSim } from '../../sim/store';
 import { EventStatusBadge } from '../kit/Status';
 import { KV, Sub } from './parts';
+import { useCan } from '../../auth/store';
 
 type Feedback = { ok: boolean; text: string } | null;
 
@@ -115,6 +116,8 @@ function Controls({ ev }: { ev: OpEvent }) {
 }
 
 export function Lifecycle({ r, readOnly = false }: { r: EventReport; readOnly?: boolean }) {
+  // Acknowledge, investigate, assign, note and resolve need events:write (PolyX).
+  const canWrite = useCan('events', 'write');
   const R = r.resolution;
   const ev = r.event;
   return (
@@ -136,7 +139,7 @@ export function Lifecycle({ r, readOnly = false }: { r: EventReport; readOnly?: 
           ['Action taken', R.resolution?.action ?? <span className="muted">—</span>],
         ]}
       />
-      {!readOnly && <Controls key={ev.id} ev={ev} />}
+      {!readOnly && canWrite && <Controls key={ev.id} ev={ev} />}
       <Sub>Notes</Sub>
       {R.notes.length ? (
         <ul className="rp-notes">

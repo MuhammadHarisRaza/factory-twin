@@ -1,7 +1,9 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ComponentType } from 'react';
 import { Expand, Presentation, RotateCcw } from 'lucide-react';
 import { useTwin } from './store';
-import { PERIOD_WORKSPACES, WORKSPACE_BY_ID, useApp, type WorkspaceId } from './app/store';
+import { PERIOD_WORKSPACES, WORKSPACES, WORKSPACE_BY_ID, useApp, type WorkspaceId } from './app/store';
+import { WORKSPACE_MODULE } from './auth/modules';
+import { canOf, useAuth } from './auth/store';
 import { Header, Sidebar } from './app/Shell';
 import { ScenarioDrawer } from './app/ScenarioDrawer';
 import { CopilotDrawer } from './app/CopilotDrawer';
@@ -81,21 +83,51 @@ const PAGES: Record<Exclude<WorkspaceId, 'twin'>, ComponentType> = {
   copilot: page(() => import('./pages/CopilotPage'), 'CopilotPage'),
 };
 
+/**
+ * The workspaces the signed-in person's PolyX role can read. An address of any other workspace
+ * (a link, the back button) moves to the first readable one.
+ */
+function useReadableWorkspaces(workspace: WorkspaceId) {
+  const readable = useAuth((s) => WORKSPACES.filter((w) => canOf(s, WORKSPACE_MODULE[w.id], 'read')).map((w) => w.id).join(','));
+  const ids = readable ? (readable.split(',') as WorkspaceId[]) : [];
+  const allowed = ids.includes(workspace);
+  useEffect(() => {
+    if (!allowed && ids.length) useApp.getState().go(ids[0], 'replace');
+  }, [allowed, readable]);
+  return { allowed, any: ids.length > 0 };
+}
+
+function NoAccess() {
+  return (
+    <div className="auth-screen">
+      <div className="auth-card">
+        <p className="auth-text">Your PolyX role does not include any part of the Factory Twin. Ask your PolyX administrator for access.</p>
+        <button type="button" className="btn" onClick={() => void useAuth.getState().signOut()}>
+          Sign out
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   useKeyboardShortcuts();
   const workspace = useApp((s) => s.workspace);
+  const { allowed, any } = useReadableWorkspaces(workspace);
   const collapsed = useApp((s) => s.navCollapsed);
   const presenting = useTwin((s) => s.uiHidden);
   const slot = useTwinHost((s) => s.slot);
   const sceneFailed = useTwinHost((s) => s.sceneError != null);
-  const twin = workspace === 'twin';
-  const Page = twin ? null : PAGES[workspace];
+  const twin = workspace === 'twin' && allowed;
+  const Page = workspace !== 'twin' && allowed ? PAGES[workspace] : null;
   const mode: TwinMode = twin ? 'full' : slot ? 'embedded' : 'hidden';
   // Each workspace opens at its top (the content area is shared, so it would keep the last scroll position).
   const content = useRef<HTMLElement>(null);
   useEffect(() => {
     content.current?.scrollTo({ top: 0 });
   }, [workspace]);
+
+  if (!any) return <NoAccess />;
 
   return (
     <div className={`shell ${collapsed ? 'nav-collapsed' : ''} ${presenting ? 'presenting' : ''}`}>

@@ -23,6 +23,7 @@ import { EventReportView } from '../../ui/report/EventReportView';
 import { fmtMoney, type Clock } from './common';
 import { DOCK_NAME } from './derive';
 import { snapshotEvidence, timelineEvidence } from './pipeline';
+import { useCan } from '../../auth/store';
 
 const GF_NAME = Object.fromEntries(GEOFENCES.map((g) => [g.id, g.name]));
 const RANK = { info: 0, warning: 1, serious: 2, critical: 3 } as const;
@@ -164,6 +165,7 @@ function EventFocus({ id, auto, clock, onSelectVehicle }: { id: string; auto: bo
   const finance = useApp((s) => s.finance);
   const tariffs = useApp((s) => s.tariffs);
   const openCopilot = useApp((s) => s.openCopilot);
+  const canWrite = useCan('events', 'write');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [report, setReport] = useState(false);
   const d = useSimValue(
@@ -191,8 +193,8 @@ function EventFocus({ id, auto, clock, onSelectVehicle }: { id: string; auto: bo
   );
   if (!d) return <Empty title={`${id} is no longer in the retained history`} />;
   const { ev, impact } = d;
-  const canAck = d.status === 'active';
-  const canInv = d.status === 'active' || d.status === 'acknowledged';
+  const canAck = canWrite && d.status === 'active';
+  const canInv = canWrite && (d.status === 'active' || d.status === 'acknowledged');
   const act = (kind: 'ack' | 'inv') => {
     const st = useSim.getState();
     const r = kind === 'ack' ? st.acknowledge(ev.id) : st.investigate(ev.id);
@@ -340,10 +342,10 @@ function EventFocus({ id, auto, clock, onSelectVehicle }: { id: string; auto: bo
         >
           <Box size={13} aria-hidden /> Show in 3D
         </button>
-        <button className="btn sm" onClick={() => act('ack')} disabled={!canAck} title={canAck ? 'Acknowledge this event' : `Event is ${d.status}`}>
+        <button className="btn sm" onClick={() => act('ack')} disabled={!canAck} title={canAck ? 'Acknowledge this event' : !canWrite ? 'Your PolyX role does not include events (write)' : `Event is ${d.status}`}>
           <Eye size={13} aria-hidden /> Acknowledge
         </button>
-        <button className="btn sm" onClick={() => act('inv')} disabled={!canInv} title={canInv ? 'Start the investigation' : `Event is ${d.status}`}>
+        <button className="btn sm" onClick={() => act('inv')} disabled={!canInv} title={canInv ? 'Start the investigation' : !canWrite ? 'Your PolyX role does not include events (write)' : `Event is ${d.status}`}>
           <Search size={13} aria-hidden /> Investigate
         </button>
         <button className="btn sm ghost" onClick={() => openCopilot(`Why did ${ev.id} happen?`, { eventId: ev.id })} title="Ask the copilot about this event">

@@ -14,6 +14,7 @@ import { fmtInt } from '../../ui/kit/format';
 import { type Clock } from './common';
 import { geofenceName } from './derive';
 import { NOT_AVAILABLE, type HandlingEvent, type RuleLimit, type RuleRow, type ZoneRow } from './pipeline';
+import { CanWrite } from '../../auth/CanWrite';
 
 // ── Rules & restricted zones ─────────────────────────────────────────────────
 
@@ -63,12 +64,14 @@ export function SafetyRules({ rules, zones, clock, periodLabel, onSelect }: { ru
       render: (r) =>
         r.key && r.limit && r.value != null ? (
           <span className="fv-thr-cell">
-            <ThresholdInput key={r.value} k={r.key} value={r.value} limit={r.limit} label={r.label} />
-            {r.def != null && r.value !== r.def && (
-              <button className="btn sm ghost icon" title={`Back to the default (${r.def} ${r.limit.unit})`} aria-label={`Reset ${r.label} threshold to ${r.def}`} onClick={() => useSim.getState().setRule(r.key!, r.def!)}>
-                <RotateCcw size={12} aria-hidden />
-              </button>
-            )}
+            <CanWrite module="settings">
+              <ThresholdInput key={r.value} k={r.key} value={r.value} limit={r.limit} label={r.label} />
+              {r.def != null && r.value !== r.def && (
+                <button className="btn sm ghost icon" title={`Back to the default (${r.def} ${r.limit.unit})`} aria-label={`Reset ${r.label} threshold to ${r.def}`} onClick={() => useSim.getState().setRule(r.key!, r.def!)}>
+                  <RotateCcw size={12} aria-hidden />
+                </button>
+              )}
+            </CanWrite>
           </span>
         ) : (
           <span className="dim">No entry (any)</span>

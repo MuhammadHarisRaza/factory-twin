@@ -4,6 +4,7 @@ import { useApp } from '../../app/store';
 import { DEFAULT_FINANCE, contributionPerM2, type FinanceAssumptions } from '../../sim/finance';
 import { Block, EstTag } from './common';
 import { fmtMoney } from './loss';
+import { CanWrite } from '../../auth/CanWrite';
 
 type NumKey = Exclude<keyof FinanceAssumptions, 'currency'>;
 
@@ -91,9 +92,11 @@ export function FinancePanel() {
       actions={
         <>
           <EstTag />
-          <button type="button" className="btn sm" onClick={resetFinance} disabled={isDefault} title={isDefault ? 'Assumptions are at their defaults' : 'Restore the default assumptions (the currency stays)'}>
-            <RotateCcw size={12} aria-hidden /> Reset assumptions
-          </button>
+          <CanWrite module="production">
+            <button type="button" className="btn sm" onClick={resetFinance} disabled={isDefault} title={isDefault ? 'Assumptions are at their defaults' : 'Restore the default assumptions (the currency stays)'}>
+              <RotateCcw size={12} aria-hidden /> Reset assumptions
+            </button>
+          </CanWrite>
         </>
       }
       note={
@@ -102,22 +105,24 @@ export function FinancePanel() {
         </span>
       }
     >
-      <div className="prod-fin-grid">
-        <CurrencyField value={f.currency} onCommit={(currency) => setFinance({ currency })} />
-        {FIELDS.map((x) => (
-          <NumField
-            key={x.key}
-            label={x.label}
-            unit={x.unit(f.currency)}
-            value={f[x.key]}
-            share={x.share}
-            max={x.max}
-            step={x.step}
-            hint={x.hint}
-            onCommit={(v) => setFinance({ [x.key]: v } as Partial<FinanceAssumptions>)}
-          />
-        ))}
-      </div>
+      <CanWrite module="production">
+        <div className="prod-fin-grid">
+          <CurrencyField value={f.currency} onCommit={(currency) => setFinance({ currency })} />
+          {FIELDS.map((x) => (
+            <NumField
+              key={x.key}
+              label={x.label}
+              unit={x.unit(f.currency)}
+              value={f[x.key]}
+              share={x.share}
+              max={x.max}
+              step={x.step}
+              hint={x.hint}
+              onCommit={(v) => setFinance({ [x.key]: v } as Partial<FinanceAssumptions>)}
+            />
+          ))}
+        </div>
+      </CanWrite>
       <dl className="dl prod-fin-derived">
         <dt>Contribution</dt>
         <dd>

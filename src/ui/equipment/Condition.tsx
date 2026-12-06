@@ -33,6 +33,7 @@ import {
   type HistoryRow,
 } from './monitoring';
 import type { AssetProfile } from './profile';
+import { CanWrite } from '../../auth/CanWrite';
 
 /** The condition indicator's definition (the panel shows the indicator only with it). */
 export const INDICATOR_DEFINITION = 'Rule-based indicator from vibration vs expected and temperature vs alarm — not a probability of failure.';
@@ -96,19 +97,21 @@ export function ConditionAssessment({ id, h }: { id: string; h: HealthAssessment
           ))}
         </ul>
       )}
-      <div className="eqw-cbm">
-        <button
-          type="button"
-          className="btn sm"
-          disabled={!gate.enabled}
-          onClick={schedule}
-          title={gate.reason ?? `Plan a ${CBM_DURATION_MIN}-min condition-based maintenance stop now (scenario input); the developing fault is cleared when it completes`}
-        >
-          <Wrench size={12} aria-hidden />
-          Schedule condition-based maintenance
-        </button>
-        {!gate.enabled && gate.reason && <span className="tw-fine">{gate.reason}.</span>}
-      </div>
+      <CanWrite module="scenarios">
+        <div className="eqw-cbm">
+          <button
+            type="button"
+            className="btn sm"
+            disabled={!gate.enabled}
+            onClick={schedule}
+            title={gate.reason ?? `Plan a ${CBM_DURATION_MIN}-min condition-based maintenance stop now (scenario input); the developing fault is cleared when it completes`}
+          >
+            <Wrench size={12} aria-hidden />
+            Schedule condition-based maintenance
+          </button>
+          {!gate.enabled && gate.reason && <span className="tw-fine">{gate.reason}.</span>}
+        </div>
+      </CanWrite>
       {fb && (
         <p className="eqw-feedback" role="status">
           Planned stop {formatClock(fb.at)}–{formatClock(fb.at + CBM_DURATION_MIN)} on {id} (scenario input).

@@ -1,0 +1,189 @@
+/* PolyX sign-in screens, the header's account menu and permission scopes. */
+
+.auth-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3, 12px);
+  padding: 24px;
+  background: var(--bg-0);
+  color: var(--text-1);
+  z-index: 1000;
+}
+.auth-screen.overlay {
+  background: #0e1114cc;
+}
+
+.auth-card {
+  position: relative;
+  width: min(380px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--bg-1);
+  box-shadow: 0 12px 40px #0008;
+}
+.auth-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.auth-brand .mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--bg-0);
+  font-weight: 700;
+  font-size: 12px;
+}
+.auth-brand b {
+  display: block;
+  font-size: 13px;
+}
+.auth-brand small {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.auth-form .input {
+  height: 34px;
+  font-size: 13px;
+}
+.auth-text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.auth-msg {
+  padding: 9px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg-2);
+  font-size: 12.5px;
+  color: var(--text-1);
+}
+.auth-msg.error {
+  border-color: #e0525266;
+  background: #e052521a;
+}
+.auth-submit {
+  justify-content: center;
+  height: 34px;
+  margin-top: 4px;
+}
+.auth-back {
+  align-self: center;
+}
+.auth-foot {
+  margin: 0;
+  color: var(--text-4);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.auth-menu {
+  position: relative;
+}
+.auth-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.auth-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg-2);
+  box-shadow: 0 8px 28px #0009;
+  z-index: 60;
+}
+.auth-who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+.auth-who small {
+  color: var(--text-3);
+}
+.auth-out {
+  justify-content: flex-start;
+}
+
+/* A permission scope adds no box of its own; disabled, it disables every control inside. */
+.perm-scope {
+  display: contents;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+/* Two-step setup: the one-time setup key and recovery codes. */
+.auth-secret {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+.auth-secret small {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.auth-secret code {
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+  color: var(--text-1);
+}
+.auth-secret-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.auth-codes {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg-2);
+  font-size: 13px;
+  line-height: 1.6;
+  user-select: all;
+}
+.auth-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}

@@ -5,6 +5,7 @@ import { formatClock } from '../../sim/time';
 import { SourceTag } from '../kit/Status';
 import { TIMELINE_LANES, shiftTimeline, type TimelineLane, type TimelineMarker } from './derive';
 import { useTip } from './Tip';
+import { CanWrite } from '../../auth/CanWrite';
 
 const LANE_LABEL: Record<TimelineLane, string> = {
   ...(Object.fromEntries(TIMELINE_LANES.map((l) => [l.id, l.label])) as Record<Exclude<TimelineLane, 'scenario'>, string>),
@@ -52,10 +53,12 @@ export function Timeline() {
   return (
     <div className="tw-tl overlay-panel" role="group" aria-label={`Timeline of operational events · ${tl.shift.label} (simulated)`}>
       <div className="tw-tl-ctl">
-        <button className="btn ghost sm" onClick={() => useSim.getState().skip(15)} title="Skip ahead 15 simulated minutes (play / pause and speed are in the header)">
-          <FastForward size={13} />
-          +15 min
-        </button>
+        <CanWrite module="scenarios">
+          <button className="btn ghost sm" onClick={() => useSim.getState().skip(15)} title="Skip ahead 15 simulated minutes (play / pause and speed are in the header)">
+            <FastForward size={13} />
+            +15 min
+          </button>
+        </CanWrite>
         <span className="tw-tl-clock" title={`${tl.shift.label} · simulated plant time${running ? '' : ' · paused'}`}>
           <b className="num">{formatClock(tl.now)}</b>
           <small>Shift {tl.shift.id}{running ? '' : ' · paused'}</small>

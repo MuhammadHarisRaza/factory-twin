@@ -10,6 +10,7 @@ import { useApp, type CameraSource } from '../../app/store';
 import { CAMERAS } from '../../model/plant';
 import type { CameraDef } from '../../model/types';
 import { CameraFeed, LIVE_BADGE } from '../feeds/CameraFeed';
+import { CanWrite } from '../../auth/CanWrite';
 import { KIND_LABEL, RESOLVED_LABEL, browserEnv, planStream, urlSummary } from '../feeds/live';
 import { useLiveStatus } from '../feeds/registry';
 import { FeedStatusBadge, StatusBadge } from '../kit/Status';
@@ -66,62 +67,64 @@ export function StreamEditor({ cam }: { cam: CameraDef }) {
 
   return (
     <div className="eqw-stream">
-      <form className="eqw-stream-form" onSubmit={save} noValidate>
-        <label className="field">
-          Stream URL
-          <input
-            className="input"
-            type="url"
-            inputMode="url"
-            spellCheck={false}
-            autoComplete="off"
-            placeholder="https://gateway.example/cam/stream.m3u8"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          Stream type
-          <select className="select" value={kind} onChange={(e) => setKind(e.target.value as CameraSource['kind'])}>
-            {KINDS.map((k) => (
-              <option key={k} value={k}>
-                {KIND_LABEL[k]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {url.trim() !== '' && (
-          <p className={`eqw-stream-plan ${plan.ok ? (plan.warning ? 'warn' : '') : 'bad'}`} role="status">
-            {plan.ok ? (
-              <>
-                Plays as <b>{RESOLVED_LABEL[plan.kind]}</b>
-                {plan.guessed ? ' (detected from the URL)' : ''}. “Live” is shown only once the stream actually plays.
-                {plan.warning && <span> {plan.warning}</span>}
-              </>
-            ) : (
-              <>
-                <b>{plan.reason}.</b> {plan.detail}
-                {!blocked && ' It can be saved, but will show as unavailable here.'}
-              </>
+      <CanWrite module="settings">
+        <form className="eqw-stream-form" onSubmit={save} noValidate>
+          <label className="field">
+            Stream URL
+            <input
+              className="input"
+              type="url"
+              inputMode="url"
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="https://gateway.example/cam/stream.m3u8"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            Stream type
+            <select className="select" value={kind} onChange={(e) => setKind(e.target.value as CameraSource['kind'])}>
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {url.trim() !== '' && (
+            <p className={`eqw-stream-plan ${plan.ok ? (plan.warning ? 'warn' : '') : 'bad'}`} role="status">
+              {plan.ok ? (
+                <>
+                  Plays as <b>{RESOLVED_LABEL[plan.kind]}</b>
+                  {plan.guessed ? ' (detected from the URL)' : ''}. “Live” is shown only once the stream actually plays.
+                  {plan.warning && <span> {plan.warning}</span>}
+                </>
+              ) : (
+                <>
+                  <b>{plan.reason}.</b> {plan.detail}
+                  {!blocked && ' It can be saved, but will show as unavailable here.'}
+                </>
+              )}
+            </p>
+          )}
+          <div className="eqw-stream-actions">
+            <button type="submit" className="btn primary sm" disabled={!canSave}>
+              <Save size={12} aria-hidden /> {saved ? 'Save changes' : 'Save stream'}
+            </button>
+            {dirty && (
+              <button type="button" className="btn ghost sm" onClick={revert}>
+                <Undo2 size={12} aria-hidden /> Revert
+              </button>
             )}
-          </p>
-        )}
-        <div className="eqw-stream-actions">
-          <button type="submit" className="btn primary sm" disabled={!canSave}>
-            <Save size={12} aria-hidden /> {saved ? 'Save changes' : 'Save stream'}
-          </button>
-          {dirty && (
-            <button type="button" className="btn ghost sm" onClick={revert}>
-              <Undo2 size={12} aria-hidden /> Revert
-            </button>
-          )}
-          {saved && (
-            <button type="button" className="btn sm danger" onClick={clear} title="Remove the stream; the camera then shows no image">
-              <Link2Off size={12} aria-hidden /> Clear stream
-            </button>
-          )}
-        </div>
-      </form>
+            {saved && (
+              <button type="button" className="btn sm danger" onClick={clear} title="Remove the stream; the camera then shows no image">
+                <Link2Off size={12} aria-hidden /> Clear stream
+              </button>
+            )}
+          </div>
+        </form>
+      </CanWrite>
       <div className="eqw-stream-preview">
         <div className="eqw-sub-h">Preview</div>
         <CameraFeed cameraId={cam.id} compact height={150} />

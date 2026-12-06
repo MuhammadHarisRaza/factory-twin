@@ -12,6 +12,7 @@ import { useSim, useSimValue } from '../../../sim/store';
 import { formatClock } from '../../../sim/time';
 import { ProvenanceBadge } from '../../../ui/kit/Page';
 import { Block } from '../common';
+import { useCan } from '../../../auth/store';
 import { isClearable, scenarioStatus } from '../../scenarios/catalogue';
 import {
   QUICK_HINT,
@@ -47,6 +48,8 @@ export function QuickActions({ ms }: { ms: MonitoredStage }) {
   const [duration, setDuration] = useState(30);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const resetting = useSim((s) => s.resetting);
+  // Presenter quick actions start and stop scenarios: scenarios:write (PolyX).
+  const canWrite = useCan('scenarios', 'write');
 
   const d = useSimValue(
     (s) => ({
@@ -58,6 +61,7 @@ export function QuickActions({ ms }: { ms: MonitoredStage }) {
     }),
     [ms.id, asset, kind],
   );
+  if (!canWrite) return null;
 
   const start = (def: ScenarioDef) => {
     if (useSim.getState().resetting) return;

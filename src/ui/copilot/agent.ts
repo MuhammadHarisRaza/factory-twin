@@ -10,13 +10,14 @@ import type { SimState } from '../../sim/engine';
 import { resolvePeriod } from '../../sim/metrics';
 import { formatClock, formatDay } from '../../sim/time';
 import { FACTORY, LINE } from '../../model/plant';
+import { apiFetch } from '../../auth/api';
 
 export type AgentReply = { ok: true; text: string; conversationId: string | null } | { ok: false; error: string };
 
 /** Whether the server has an agent configured (null while unknown / unreachable). */
 export async function agentAvailable(): Promise<boolean | null> {
   try {
-    const r = await fetch('/api/copilot', { method: 'GET', cache: 'no-store' });
+    const r = await apiFetch('/api/copilot', { method: 'GET', cache: 'no-store' });
     if (!r.ok) return null;
     const j = (await r.json()) as { configured?: unknown };
     return j.configured === true;
@@ -58,10 +59,10 @@ export function agentContext(
 
 export async function askAgent(req: { question: string; context: string; sessionId: string; conversationId: string | null }): Promise<AgentReply> {
   try {
-    const r = await fetch('/api/copilot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req) });
+    const r = await apiFetch('/api/copilot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req) });
     const j = (await r.json().catch(() => null)) as { ok?: boolean; text?: unknown; conversationId?: unknown; error?: unknown } | null;
     if (r.ok && j?.ok && typeof j.text === 'string') return { ok: true, text: j.text, conversationId: typeof j.conversationId === 'string' ? j.conversationId : null };
-    return { ok: false, error: typeof j?.error === 'string' ? j.error : r.status === 404 ? 'The AI agent route is not available on this deployment.' : `The AI agent request failed (HTTP ${r.status}).` };
+    return { ok: false, error: r.status === 403 && (j as { code?: unknown } | null)?.code === 'MODULE_ACTION_FORBIDDEN' ? 'Your PolyX role does not include the copilot.' : typeof j?.error === 'string' ? j.error : r.status === 404 ? 'The AI agent route is not available on this deployment.' : `The AI agent request failed (HTTP ${r.status}).` };
   } catch {
     return { ok: false, error: 'The AI agent could not be reached.' };
   }

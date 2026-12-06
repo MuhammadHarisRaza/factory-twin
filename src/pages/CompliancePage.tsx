@@ -13,6 +13,8 @@ import { KPI_DEFS, NO_FILTER, categoryBreakdown, daysFromToday, filterRegister, 
 import { useCompliance, type Decision } from '../compliance/store';
 import { PageHeader, Section } from '../ui/kit/Page';
 import './compliance/compliance.css';
+import { CanWrite } from '../auth/CanWrite';
+import { can } from '../auth/store';
 
 // ── Tones ───────────────────────────────────────────────────────────────────
 
@@ -709,22 +711,26 @@ function RecordDrawer({ drawer, onClose, onSay, onAddObligation }: { drawer: Non
                 <button className="btn" disabled title="No AI provider is configured">
                   Analyse document (unavailable)
                 </button>
-                <button className="btn primary" onClick={() => onAddObligation(upd.src)}>
-                  Add obligation manually
-                </button>
+                <CanWrite module="compliance">
+                  <button className="btn primary" onClick={() => onAddObligation(upd.src)}>
+                    Add obligation manually
+                  </button>
+                </CanWrite>
               </div>
             </section>
           )}
 
-          <DecisionBox
-            key={drawer.id}
-            current={req ? (req.appl === 'Applicable' || req.appl === 'Not applicable' ? req.appl : 'Needs review') : upd!.status === 'Applicable' || upd!.status === 'Not applicable' ? upd!.status : 'Needs review'}
-            onSave={(d, why) => {
-              if (req) decideRequirement(req.id, d, why);
-              else decideUpdate(upd!.id, d, why);
-              onSay(`${req?.id ?? 'Update'}: applicability recorded (sample).`);
-            }}
-          />
+          <CanWrite module="compliance">
+            <DecisionBox
+              key={drawer.id}
+              current={req ? (req.appl === 'Applicable' || req.appl === 'Not applicable' ? req.appl : 'Needs review') : upd!.status === 'Applicable' || upd!.status === 'Not applicable' ? upd!.status : 'Needs review'}
+              onSave={(d, why) => {
+                if (req) decideRequirement(req.id, d, why);
+                else decideUpdate(upd!.id, d, why);
+                onSay(`${req?.id ?? 'Update'}: applicability recorded (sample).`);
+              }}
+            />
+          </CanWrite>
 
           {req && (
             <>
@@ -744,9 +750,11 @@ function RecordDrawer({ drawer, onClose, onSay, onAddObligation }: { drawer: Non
               <section className="cp-box">
                 <div className="cp-box-h">
                   <h4>Corrective actions</h4>
-                  <button className="btn ghost sm" onClick={() => onSay(`${addAction(req.id)} created for ${req.id} (sample).`)}>
-                    + Create action
-                  </button>
+                  <CanWrite module="compliance">
+                    <button className="btn ghost sm" onClick={() => onSay(`${addAction(req.id)} created for ${req.id} (sample).`)}>
+                      + Create action
+                    </button>
+                  </CanWrite>
                 </div>
                 {actions
                   .filter((a) => a.req === req.id)
@@ -827,6 +835,7 @@ function SourceModal({ id, onClose, onSaved }: { id: Source['id']; onClose: () =
   const [err, setErr] = useState('');
   const save = () => {
     const u = url.trim();
+    if (!can('compliance', 'write')) return setErr('Your PolyX role does not include Compliance (write).');
     if (!name.trim()) return setErr('Source name is required.');
     if (u && !/^https:\/\/[^\s/]+\.[^\s]+$/.test(u)) return setErr('Enter a full https:// address.');
     configure(id, { name, url: u, method });

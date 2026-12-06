@@ -13,6 +13,7 @@ import { useSimValue } from '../../sim/store';
 import { Section } from '../../ui/kit/Page';
 import { commitInsightParam, displayRange, formatInsight, insightRuleRows, overrideCount, sourceLabel, type InsightParamRow } from './insightThresholds';
 import { useInsightFilters } from './state';
+import { CanWrite } from '../../auth/CanWrite';
 
 const FAMILIES = Object.keys(FAMILY_LABEL) as RuleFamily[];
 
@@ -37,61 +38,63 @@ function InsightParamInput({ row }: { row: InsightParamRow }) {
   const rangeText = `${range.min ?? '−∞'}–${range.max ?? '∞'} ${row.param.unit}${range.step != null ? ` · step ${range.step}` : ''}`;
 
   return (
-    <div className="ith-param">
-      <label>
-        <span className="ith-param-l" title={row.param.hint}>
-          {row.param.label}
+    <CanWrite module="settings">
+      <div className="ith-param">
+        <label>
+          <span className="ith-param-l" title={row.param.hint}>
+            {row.param.label}
+          </span>
+          <input
+            className={`input num ${configured ? 'mod' : ''}`}
+            type="number"
+            min={range.min ?? undefined}
+            max={range.max ?? undefined}
+            step={range.step ?? 'any'}
+            value={text}
+            aria-invalid={error != null}
+            aria-label={`${row.ruleId}: ${row.param.label} (${row.param.unit})`}
+            title={`${rangeText} · Enter to apply, Esc to undo`}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commit();
+              else if (e.key === 'Escape') {
+                e.stopPropagation();
+                setText(shown);
+                setError(null);
+              }
+            }}
+          />
+          <span className="ith-param-u">{row.param.unit}</span>
+        </label>
+        <span className={`ith-src ${configured ? 'on' : ''}`}>{sourceLabel(row)}</span>
+        <span className="ith-def num dim" title="Default">
+          default {formatInsight(row.param, row.defaultValue)} {row.param.unit}
         </span>
-        <input
-          className={`input num ${configured ? 'mod' : ''}`}
-          type="number"
-          min={range.min ?? undefined}
-          max={range.max ?? undefined}
-          step={range.step ?? 'any'}
-          value={text}
-          aria-invalid={error != null}
-          aria-label={`${row.ruleId}: ${row.param.label} (${row.param.unit})`}
-          title={`${rangeText} · Enter to apply, Esc to undo`}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commit();
-            else if (e.key === 'Escape') {
-              e.stopPropagation();
-              setText(shown);
-              setError(null);
-            }
-          }}
-        />
-        <span className="ith-param-u">{row.param.unit}</span>
-      </label>
-      <span className={`ith-src ${configured ? 'on' : ''}`}>{sourceLabel(row)}</span>
-      <span className="ith-def num dim" title="Default">
-        default {formatInsight(row.param, row.defaultValue)} {row.param.unit}
-      </span>
-      {configured && (
-        <button className="btn ghost sm" onClick={() => reset(row.key)} title="Remove the configured value">
-          <RotateCcw size={12} aria-hidden /> Default
-        </button>
-      )}
-      {row.mirror && (
-        <span className="ith-mirror">
-          Mirrors the event-rule threshold {row.mirror.eventRules.length ? row.mirror.eventRules.join(' / ') : row.mirror.field}
-          {row.mirror.changed ? ' (changed above)' : ''}
-        </span>
-      )}
-      {row.overrides.length > 0 && (
-        <span className="ith-mirror">
-          {row.overrides.length} per-equipment value{row.overrides.length === 1 ? '' : 's'}:{' '}
-          {row.overrides.map((o) => `${o.equipmentId} ${formatInsight(row.param, o.value)}`).join(', ')}
-        </span>
-      )}
-      {error && (
-        <span className="rl-param-err" role="alert">
-          {error}
-        </span>
-      )}
-    </div>
+        {configured && (
+          <button className="btn ghost sm" onClick={() => reset(row.key)} title="Remove the configured value">
+            <RotateCcw size={12} aria-hidden /> Default
+          </button>
+        )}
+        {row.mirror && (
+          <span className="ith-mirror">
+            Mirrors the event-rule threshold {row.mirror.eventRules.length ? row.mirror.eventRules.join(' / ') : row.mirror.field}
+            {row.mirror.changed ? ' (changed above)' : ''}
+          </span>
+        )}
+        {row.overrides.length > 0 && (
+          <span className="ith-mirror">
+            {row.overrides.length} per-equipment value{row.overrides.length === 1 ? '' : 's'}:{' '}
+            {row.overrides.map((o) => `${o.equipmentId} ${formatInsight(row.param, o.value)}`).join(', ')}
+          </span>
+        )}
+        {error && (
+          <span className="rl-param-err" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+    </CanWrite>
   );
 }
 
@@ -111,9 +114,11 @@ export function InsightThresholds() {
       className="ith"
       flush
       actions={
-        <button className="btn sm" onClick={() => resetAll()} disabled={!overrides} title="Remove every configured insight threshold">
-          <RotateCcw size={12} aria-hidden /> Reset all to defaults
-        </button>
+        <CanWrite module="settings">
+          <button className="btn sm" onClick={() => resetAll()} disabled={!overrides} title="Remove every configured insight threshold">
+            <RotateCcw size={12} aria-hidden /> Reset all to defaults
+          </button>
+        </CanWrite>
       }
     >
       <div className="evp-filters ith-filters" role="search" aria-label="Filter insight rules">

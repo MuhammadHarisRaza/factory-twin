@@ -15,6 +15,7 @@ import { fmt1, fmtInt, fmtPct } from '../../ui/kit/format';
 import { Panel } from '../../ui/kit/Panel';
 import { EventStatusBadge, MetricText } from '../../ui/kit/Status';
 import { fmtMoney, type ImpactFigures, type PeriodQualityImpact } from './derive';
+import { CanWrite } from '../../auth/CanWrite';
 
 export type EventImpactRow = { ev: OpEvent; f: ImpactFigures };
 
@@ -166,15 +167,17 @@ function AssumptionEditor() {
   const setFinance = useApp((s) => s.setFinance);
   const resetFinance = useApp((s) => s.resetFinance);
   return (
-    <div className="q-imp-edit" role="group" aria-label="Reject cost assumptions">
-      <NumField label={`Scrap cost (${finance.currency}/m²)`} value={finance.scrapCostPerM2} min={0} max={1000} step={0.1} onCommit={(v) => setFinance({ scrapCostPerM2: v })} />
-      <NumField label="Reworked share (%)" value={Math.round(finance.reworkShare * 100)} min={0} max={100} step={5} onCommit={(v) => setFinance({ reworkShare: v / 100 })} />
-      <NumField label={`Rework cost (${finance.currency}/m²)`} value={finance.reworkCostPerM2} min={0} max={1000} step={0.1} onCommit={(v) => setFinance({ reworkCostPerM2: v })} />
-      <button className="btn sm ghost" onClick={resetFinance} title="Restore every financial assumption to its default">
-        <RotateCcw size={13} /> Defaults
-      </button>
-      <span className="q-imp-edit-note muted">Shared with Production (OEE & losses), event reports and the PDF.</span>
-    </div>
+    <CanWrite module="production">
+      <div className="q-imp-edit" role="group" aria-label="Reject cost assumptions">
+        <NumField label={`Scrap cost (${finance.currency}/m²)`} value={finance.scrapCostPerM2} min={0} max={1000} step={0.1} onCommit={(v) => setFinance({ scrapCostPerM2: v })} />
+        <NumField label="Reworked share (%)" value={Math.round(finance.reworkShare * 100)} min={0} max={100} step={5} onCommit={(v) => setFinance({ reworkShare: v / 100 })} />
+        <NumField label={`Rework cost (${finance.currency}/m²)`} value={finance.reworkCostPerM2} min={0} max={1000} step={0.1} onCommit={(v) => setFinance({ reworkCostPerM2: v })} />
+        <button className="btn sm ghost" onClick={resetFinance} title="Restore every financial assumption to its default">
+          <RotateCcw size={13} /> Defaults
+        </button>
+        <span className="q-imp-edit-note muted">Shared with Production (OEE & losses), event reports and the PDF.</span>
+      </div>
+    </CanWrite>
   );
 }
 

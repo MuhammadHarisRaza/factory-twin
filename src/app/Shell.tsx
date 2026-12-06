@@ -30,6 +30,9 @@ import { useTwin } from '../store';
 import { SEVERITY } from '../ui/kit/Status';
 import { WORKSPACES, useApp, type WorkspaceId } from './store';
 import { scenariosActive } from '../sim/engine';
+import { WORKSPACE_MODULE } from '../auth/modules';
+import { canOf, useAuth, useCan } from '../auth/store';
+import { UserMenu } from '../auth/UserMenu';
 import '../ui/shell.css';
 
 const ICONS: Record<WorkspaceId, LucideIcon> = {
@@ -78,6 +81,10 @@ export function Sidebar() {
   const collapsed = useApp((s) => s.navCollapsed);
   const setCollapsed = useApp((s) => s.setNavCollapsed);
   const presenting = useTwin((s) => s.uiHidden);
+  // Only the workspaces the signed-in person's PolyX role can read.
+  // (A string from the selector, so the sidebar re-renders only when the set changes.)
+  const readable = useAuth((s) => WORKSPACES.filter((w) => canOf(s, WORKSPACE_MODULE[w.id], 'read')).map((w) => w.id).join(','));
+  const visible = WORKSPACES.filter((w) => readable.split(',').includes(w.id));
   // Presentation mode belongs to the Factory Twin (where its exit control and demo mark live):
   // leaving the twin by any route (a link, a deep link) shows the interface again.
   useEffect(() => {
@@ -93,7 +100,7 @@ export function Sidebar() {
         </div>
       </div>
       <div className="nav-items">
-        {WORKSPACES.map((w) => {
+        {visible.map((w) => {
           const Icon = ICONS[w.id];
           return (
             <button
@@ -192,6 +199,8 @@ export function PeriodSelect() {
 export function Header({ title, period = false, actions, showTitle = true }: { title: string; period?: boolean; actions?: ReactNode; showTitle?: boolean }) {
   const setScenariosOpen = useApp((s) => s.setScenariosOpen);
   const active = useSimValue((s) => scenariosActive(s).length);
+  const canAsk = useCan('copilot');
+  const canScenarios = useCan('scenarios');
   return (
     <header className="header">
       <h1 className={showTitle ? undefined : 'sr-only'}>{title}</h1>
@@ -209,16 +218,21 @@ export function Header({ title, period = false, actions, showTitle = true }: { t
       )}
       <div className="spacer" />
       {actions}
-      <button className="btn" onClick={() => useApp.getState().openCopilot()} title="Ask the Copilot about what is on screen (rule-based analysis of the simulated plant, plus a language-model agent when one is configured on the server)">
-        <MessageSquareText size={14} />
-        <span className="btn-label">Ask</span>
-      </button>
-      <button className={`btn ${active ? 'on' : ''}`} onClick={() => setScenariosOpen(true)} title="Simulate a scenario (breakdown, slowdown, defects, delays…) or reset the demo">
-        <SlidersHorizontal size={14} />
-        <span className="btn-label">Scenarios</span>
-        {active ? <span className="num">{active}</span> : null}
-      </button>
+      {canAsk && (
+        <button className="btn" onClick={() => useApp.getState().openCopilot()} title="Ask the Copilot about what is on screen (rule-based analysis of the simulated plant, plus a language-model agent when one is configured on the server)">
+          <MessageSquareText size={14} />
+          <span className="btn-label">Ask</span>
+        </button>
+      )}
+      {canScenarios && (
+        <button className={`btn ${active ? 'on' : ''}`} onClick={() => setScenariosOpen(true)} title="Simulate a scenario (breakdown, slowdown, defects, delays…) or reset the demo">
+          <SlidersHorizontal size={14} />
+          <span className="btn-label">Scenarios</span>
+          {active ? <span className="num">{active}</span> : null}
+        </button>
+      )}
       <DemoControls />
+      <UserMenu />
     </header>
   );
 }

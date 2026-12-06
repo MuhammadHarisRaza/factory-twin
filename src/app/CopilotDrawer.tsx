@@ -13,9 +13,12 @@ import { useEffect } from 'react';
 import { CopilotPanel } from '../ui/copilot/CopilotPanel';
 import { useCopilot } from '../ui/copilot/store';
 import { useApp } from './store';
+import { useCan } from '../auth/store';
 
 export function CopilotDrawer() {
-  const open = useApp((s) => s.copilotOpen);
+  // The copilot needs copilot:read (PolyX); the server checks it again for the AI agent.
+  const allowed = useCan('copilot');
+  const open = useApp((s) => s.copilotOpen) && allowed;
   const prompt = useApp((s) => s.copilotPrompt);
   const close = useApp((s) => s.closeCopilot);
   const docks = useCopilot((s) => s.docks);

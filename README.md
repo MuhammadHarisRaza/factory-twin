@@ -54,6 +54,28 @@ npm run build      # type-check + production build into dist/
 npm run preview    # serve the production build
 ```
 
+## Sign-in (PolyX)
+
+Accounts, roles and module permissions live in PolyX; the app has no login of its own. The Vercel
+functions `api/polyx/[action].ts` (sign-in, refresh, sign-out, who is signed in) and `api/copilot.ts`
+keep the PolyX tokens in httpOnly cookies and check the signed-in person's modules
+(`server/polyx.ts`). The browser side is `src/auth/`.
+
+Environment variables (Vercel → Settings → Environment Variables; locally, `.env.local`, never committed):
+
+| Variable | Value |
+|---|---|
+| `POLY_AUTH_BASE_URL` | `https://polyx.dev.waiindustries.org/poly-x/poly-auth/v1` |
+| `POLYX_CLIENT_ID` | The app's publishable key (`pk_…`) |
+| `POLYX_REDIRECT_URI` | `https://<app domain>/api/polyx/callback`, exactly as registered in PolyX |
+| `POLY_ROLE_PLATFORM_ADMIN` | The full-access role name, e.g. `Super Admin` |
+| `POLYX_AUTH_REQUIRED` | Optional: `false` (no sign-in), `optional` (open app, sign-in available), unset or `true` (sign-in required) |
+
+On Vercel, a missing setting locks the app ("Sign-in is misconfigured") instead of opening it. Locally,
+`npm run dev` without these variables runs without sign-in. A changed variable takes effect on the next
+deployment. The PolyX modules are `overview`, `twin`, `production`, `quality`, `fleet`, `events`,
+`compliance`, `copilot`, `scenarios` and `settings` (`src/auth/modules.ts`).
+
 ## Factory Twin controls
 
 Drag to orbit · right-drag to pan · scroll to zoom · click a machine, conveyor or vehicle to open its workspace.

@@ -4,12 +4,12 @@
  * is the rule-based answer's figures plus the headline KPIs and open issues, all labelled simulated,
  * so the agent answers from the same demo numbers the workspaces show.
  */
-import { attentionEvents, overviewKpis } from '../../intel/kpis';
+import { attentionEvents, fleetKpis, overviewKpis, productionKpis, qualityKpis, type KpiModel } from '../../intel/kpis';
 import type { CopilotAnswer } from '../../intel/copilot';
 import type { SimState } from '../../sim/engine';
-import { resolvePeriod } from '../../sim/metrics';
+import { OPERATIONAL_STATE_LABEL, operationalState, resolvePeriod, type Period, type PeriodKey } from '../../sim/metrics';
 import { formatClock, formatDay } from '../../sim/time';
-import { FACTORY, LINE } from '../../model/plant';
+import { FACTORY, LINE, STAGES } from '../../model/plant';
 import { apiFetch } from '../../auth/api';
 
 export type AgentReply = { ok: true; text: string; conversationId: string | null } | { ok: false; error: string };
@@ -26,11 +26,22 @@ export async function agentAvailable(): Promise<boolean | null> {
   }
 }
 
+/** One KPI card as a line: label, the value exactly as displayed, target and status. */
+export const kpiLine = (k: KpiModel) =>
+  `- ${k.label}: ${k.unavailable ? `unavailable (${k.unavailable})` : `${k.display}${k.unit ? ` ${k.unit}` : ''}`}${k.target ? ` · ${k.target}` : ''}${k.status ? ` · ${k.status.label}` : ''}`;
+
+/** The KPI cards of the workspaces whose header picks a period (PERIOD_WORKSPACES). */
+export const WORKSPACE_KPIS: Record<string, { title: string; kpis: (s: SimState, p: Period) => KpiModel[] }> = {
+  production: { title: 'Production', kpis: productionKpis },
+  quality: { title: 'Quality', kpis: qualityKpis },
+  fleet: { title: 'Fleet', kpis: fleetKpis },
+};
+
 /** The simulated figures sent with a question (plain text, labelled as simulated demo data). */
 export function agentContext(
   sim: SimState,
   rule: CopilotAnswer,
-  ctx: { workspace: string; periodLabel: string; eventId: string | null; equipmentId: string | null; stageId: string | null; vehicleId?: string | null },
+  ctx: { workspace: string; period?: PeriodKey; periodLabel: string; eventId: string | null; equipmentId: string | null; stageId: string | null; vehicleId?: string | null },
 ): string {
   const lines: string[] = [];
   lines.push(`Plant: ${FACTORY.name} (representative plant, simulated) · ${LINE.name}`);
@@ -40,8 +51,19 @@ export function agentContext(
   if (focus.length) lines.push(`In focus: ${focus.join(', ')}`);
   lines.push('');
   lines.push('Headline KPIs (current shift, simulated):');
-  for (const k of overviewKpis(sim, resolvePeriod('shift', sim.minute)))
-    lines.push(`- ${k.label}: ${k.unavailable ? `unavailable (${k.unavailable})` : `${k.display}${k.unit ? ` ${k.unit}` : ''}`}${k.target ? ` · ${k.target}` : ''}${k.status ? ` · ${k.status.label}` : ''}`);
+  for (const k of overviewKpis(sim, resolvePeriod('shift', sim.minute))) lines.push(kpiLine(k));
+  // The cards of the workspace the question is asked from, for the period picked in its header (GC-013):
+  // the same KPI models the page renders, so each figure equals its card and follows a period change.
+  const page = WORKSPACE_KPIS[ctx.workspace];
+  if (page && ctx.period) {
+    const p = resolvePeriod(ctx.period, sim.minute);
+    lines.push('');
+    lines.push(`Workspace KPIs (${page.title}, ${p.label}, simulated):`);
+    for (const k of page.kpis(sim, p)) lines.push(kpiLine(k));
+  }
+  lines.push('');
+  lines.push('Line status (simulated):');
+  for (const st of STAGES) lines.push(`- ${st.name}: ${st.machines.map((id) => `${id} ${OPERATIONAL_STATE_LABEL[operationalState(sim, id)]}`).join(', ')}`);
   const open = attentionEvents(sim).slice(0, 8);
   lines.push('');
   lines.push(open.length ? 'Open issues needing attention (simulated events):' : 'Open issues needing attention: none.');

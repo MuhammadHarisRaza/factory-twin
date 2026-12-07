@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { handleCopilotRequest } from './server/agent';
+import { handleCopilotRequest, readAgentEnv } from './server/agent';
 import { guardCopilot, handlePolyxRequest, readPolyxEnv, type HttpResult, type RequestHeaders } from './server/polyx';
 
 // Node's request and response (this project has no @types/node, so their shapes are declared here).
@@ -61,7 +61,7 @@ function serverApi(): Plugin {
         const refused = await guardCopilot(readPolyxEnv(env), method, headersOf(req));
         if (refused) return send(res as unknown as NodeRes, refused);
         const body = method === 'POST' ? await readBody(req) : null;
-        const r = await handleCopilotRequest({ url: env.ALARA_AGENT_URL, apiKey: env.ALARA_API_KEY }, method, body);
+        const r = await handleCopilotRequest(readAgentEnv(env), method, body);
         send(res as unknown as NodeRes, r);
       });
       server.middlewares.use('/api/polyx', async (incoming, res) => {

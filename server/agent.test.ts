@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { agentMessage, handleCopilotRequest, parseAgentRequest } from './agent';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agentMessage, agentMessageViaMcp, handleCopilotRequest, parseAgentRequest, readAgentEnv } from './agent';
 
 const env = { url: 'https://agent.example/invoke', apiKey: 'secret-key' };
 
@@ -42,5 +42,81 @@ describe('copilot agent proxy', () => {
     expect(r.status).toBe(401);
     expect((r.json as { error: string }).error).toMatch(/rejected the API key/);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('copilot figures through MCP (GC-012 to GC-017)', () => {
+  const store = { url: 'https://store.example', token: 'rw-token' };
+  const body = { question: 'What is the OEE?', context: 'Headline KPIs (current shift, simulated):\n- OEE: 91.8 %', sessionId: 'twin-abc123-xyz' };
+  const agentOk = () => Response.json({ success: true, data: { response: 'OEE is 91.8 % (simulated).', conversation_id: 'c1' } });
+  type Call = { url: string; body: any };
+  function mock(storeAnswer: () => Response) {
+    const calls: Call[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) });
+      return url === env.url ? agentOk() : storeAnswer();
+    }));
+    return calls;
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('reads the flag, off unless it is exactly true', () => {
+    expect(readAgentEnv({}).figuresViaMcp).toBe(false);
+    expect(readAgentEnv({ COPILOT_FIGURES_VIA_MCP: 'TRUE' }).figuresViaMcp).toBe(true);
+    expect(readAgentEnv({ COPILOT_FIGURES_VIA_MCP: '1' }).figuresViaMcp).toBe(false);
+    expect(readAgentEnv({ KV_REST_API_URL: 'u', KV_REST_API_TOKEN: 't' }).store).toEqual({ url: 'u', token: 't' });
+  });
+
+  it('with the flag off, sends the figures inside the message and never touches the store (TC-020)', async () => {
+    const calls = mock(() => Response.json({ result: 'OK' }));
+    const r = await handleCopilotRequest({ ...env, store }, 'POST', body);
+    expect(r.status).toBe(200);
+    expect(calls.map((c) => c.url)).toEqual([env.url]);
+    expect(calls[0].body.message).toContain('- OEE: 91.8 %');
+  });
+
+  it('with the flag on, writes the snapshot first, then asks the agent to read it through the tools (TC-021)', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const calls = mock(() => Response.json({ result: 'OK' }));
+    const r = await handleCopilotRequest({ ...env, store, figuresViaMcp: true }, 'POST', body);
+    expect(r).toMatchObject({ status: 200, json: { ok: true, text: 'OEE is 91.8 % (simulated).' } });
+    expect(calls.map((c) => c.url)).toEqual(['https://store.example', env.url]);
+    expect(calls[0].body.slice(0, 2)).toEqual(['SET', 'figures:twin-abc123-xyz']);
+    const sent = calls[1].body;
+    expect(sent.sessionId).toBe('twin-abc123-xyz');
+    expect(sent.message).not.toContain('91.8');
+    expect(sent.message).toMatch(/get_production_counts/);
+    expect(sent.message).toMatch(/SIMULATED/);
+  });
+
+  it('falls back to the figures in the message when the store cannot be written (TC-022)', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const calls = mock(() => new Response('', { status: 503 }));
+    const r = await handleCopilotRequest({ ...env, store, figuresViaMcp: true }, 'POST', body);
+    expect(r.status).toBe(200);
+    expect(calls.at(-1)!.url).toBe(env.url);
+    expect(calls.at(-1)!.body.message).toContain('- OEE: 91.8 %');
+
+    const noStore = mock(() => Response.json({ result: 'OK' }));
+    await handleCopilotRequest({ ...env, figuresViaMcp: true }, 'POST', body);
+    expect(noStore.map((c) => c.url)).toEqual([env.url]);
+    expect(noStore[0].body.message).toContain('- OEE: 91.8 %');
+  });
+
+  it('never sends the store token to the agent or back to the browser', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const calls = mock(() => Response.json({ result: 'OK' }));
+    const r = await handleCopilotRequest({ ...env, store, figuresViaMcp: true }, 'POST', body);
+    expect(JSON.stringify(calls[1].body)).not.toContain('rw-token');
+    expect(JSON.stringify(r)).not.toContain('rw-token');
+  });
+
+  it('the MCP message keeps the question and the simulated-data rule', () => {
+    const m = agentMessageViaMcp('Why did press 2 stop?');
+    expect(m).toMatch(/never present them as measurements from the real plant/);
+    expect(m.trim().endsWith('Question: Why did press 2 stop?')).toBe(true);
   });
 });

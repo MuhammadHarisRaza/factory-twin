@@ -7,9 +7,9 @@
 import { attentionEvents, overviewKpis } from '../../intel/kpis';
 import type { CopilotAnswer } from '../../intel/copilot';
 import type { SimState } from '../../sim/engine';
-import { resolvePeriod } from '../../sim/metrics';
+import { OPERATIONAL_STATE_LABEL, operationalState, resolvePeriod } from '../../sim/metrics';
 import { formatClock, formatDay } from '../../sim/time';
-import { FACTORY, LINE } from '../../model/plant';
+import { FACTORY, LINE, STAGES } from '../../model/plant';
 import { apiFetch } from '../../auth/api';
 
 export type AgentReply = { ok: true; text: string; conversationId: string | null } | { ok: false; error: string };
@@ -42,6 +42,9 @@ export function agentContext(
   lines.push('Headline KPIs (current shift, simulated):');
   for (const k of overviewKpis(sim, resolvePeriod('shift', sim.minute)))
     lines.push(`- ${k.label}: ${k.unavailable ? `unavailable (${k.unavailable})` : `${k.display}${k.unit ? ` ${k.unit}` : ''}`}${k.target ? ` · ${k.target}` : ''}${k.status ? ` · ${k.status.label}` : ''}`);
+  lines.push('');
+  lines.push('Line status (simulated):');
+  for (const st of STAGES) lines.push(`- ${st.name}: ${st.machines.map((id) => `${id} ${OPERATIONAL_STATE_LABEL[operationalState(sim, id)]}`).join(', ')}`);
   const open = attentionEvents(sim).slice(0, 8);
   lines.push('');
   lines.push(open.length ? 'Open issues needing attention (simulated events):' : 'Open issues needing attention: none.');

@@ -8,7 +8,27 @@
  * answer text only.
  */
 
-export type AgentEnv = { url?: string; apiKey?: string };
+import type { StoreEnv } from './figures.js';
+import { storeWritable, writeSnapshot } from './figures-write.js';
+
+export type AgentEnv = {
+  url?: string;
+  apiKey?: string;
+  /** COPILOT_FIGURES_VIA_MCP=true: the figures go to the Figures store and the agent reads them through /api/mcp (GC-014). */
+  figuresViaMcp?: boolean;
+  /** The Figures store, written only when figuresViaMcp is on. */
+  store?: StoreEnv;
+};
+
+/** Reads the agent settings from the server environment (Vercel function and dev server alike). */
+export function readAgentEnv(e: Record<string, string | undefined>): AgentEnv {
+  return {
+    url: e.ALARA_AGENT_URL,
+    apiKey: e.ALARA_API_KEY,
+    figuresViaMcp: e.COPILOT_FIGURES_VIA_MCP?.trim().toLowerCase() === 'true',
+    store: { url: e.KV_REST_API_URL, token: e.KV_REST_API_TOKEN },
+  };
+}
 
 export type AgentRequest = {
   question: string;
@@ -27,6 +47,21 @@ const MAX_CONTEXT = 12000;
 const TIMEOUT_MS = 55_000;
 
 export const agentConfigured = (env: AgentEnv) => !!(env.url && env.apiKey);
+
+/**
+ * The message sent to the agent when it reads the figures through MCP: the figures are not in the
+ * message; the agent calls the twin's read tools, which return the snapshot of this conversation.
+ */
+export function agentMessageViaMcp(question: string) {
+  return [
+    'You are the copilot of a digital-twin demo of a representative ceramic tile plant.',
+    'For the current state of the plant, call the factory twin tools (get_production_counts, get_line_status, list_orders, list_events). They return SIMULATED demo figures exactly as shown to the presenter: say so when you use them, and never present them as measurements from the real plant.',
+    'Use your own documents for questions about equipment, suppliers, manuals or contracts.',
+    'If neither the tools nor your documents establish something, say that it cannot be established. Answer concisely in plain language.',
+    '',
+    `Question: ${question.slice(0, MAX_QUESTION)}`,
+  ].join('\n');
+}
 
 /** The message sent to the agent: how to treat the demo figures, then the figures, then the question. */
 export function agentMessage(question: string, context: string) {
@@ -67,8 +102,28 @@ const ERRORS: Record<number, string> = {
   503: 'The agent service is unavailable.',
 };
 
+export type FiguresRoute = 'message' | 'mcp' | 'message_fallback';
+
+/**
+ * Where the figures go for this question (GC-014). With the flag on, the snapshot is written to the
+ * Figures store first; if the store is not configured or cannot be written, the figures go inside
+ * the message as before, so the presenter still gets an answer from the same figures.
+ */
+export async function routeFigures(env: AgentEnv, req: AgentRequest): Promise<FiguresRoute> {
+  if (!env.figuresViaMcp) return 'message';
+  if (!env.store || !storeWritable(env.store) || !req.context) return 'message_fallback';
+  try {
+    await writeSnapshot(env.store, req.sessionId, req.context);
+    return 'mcp';
+  } catch {
+    return 'message_fallback';
+  }
+}
+
 export async function invokeAgent(env: AgentEnv, req: AgentRequest): Promise<AgentResult> {
   if (!agentConfigured(env)) return { ok: false, status: 503, error: 'No AI agent is configured on the server.' };
+  const route = await routeFigures(env, req);
+  if (route !== 'message') console.info(JSON.stringify({ route: '/api/copilot', figures: route }));
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
@@ -76,7 +131,7 @@ export async function invokeAgent(env: AgentEnv, req: AgentRequest): Promise<Age
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': env.apiKey! },
       body: JSON.stringify({
-        message: agentMessage(req.question, req.context),
+        message: route === 'mcp' ? agentMessageViaMcp(req.question) : agentMessage(req.question, req.context),
         sessionId: req.sessionId,
         conversationId: req.conversationId ?? undefined,
         metadata: { client: 'factory-twin-copilot', data: 'simulated-demo' },

@@ -8,6 +8,7 @@ import { canOf, useAuth } from './auth/store';
 import { Header, Sidebar } from './app/Shell';
 import { ScenarioDrawer } from './app/ScenarioDrawer';
 import { CopilotDrawer } from './app/CopilotDrawer';
+import { FloatingChatButton } from './ui/copilot/FloatingChatButton';
 import { EvidenceCapture } from './app/EvidenceCapture';
 import { SceneFailureFlag, useFollowSlot, useTwinHost } from './app/twinHost';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
@@ -135,6 +136,7 @@ export default function App() {
       </div>
       <ScenarioDrawer />
       <CopilotDrawer />
+      <FloatingChatButton />
       <EvidenceCapture />
       {/* The full-size loader would cover the scene's error message. */}
       {!sceneFailed && <Loader />}

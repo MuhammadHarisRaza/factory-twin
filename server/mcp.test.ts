@@ -1,7 +1,7 @@
 import mcpSource from './mcp.ts?raw';
 import readerSource from './figures-read.ts?raw';
 import functionSource from '../api/mcp.ts?raw';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleMcpRequest, readMcpEnv, sameSecret, TOOL_NAMES, type McpEnv } from './mcp';
 import { HEADINGS } from './figures';
 
@@ -46,7 +46,15 @@ async function rpc(res: Response): Promise<{ result?: any; error?: any }> {
 const call = (name: string, headers: Record<string, string> = {}) => post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: {} } }, headers);
 const textOf = async (res: Response) => (await rpc(res)).result.content.map((c: { text: string }) => c.text).join('\n') as string;
 
-afterEach(() => vi.unstubAllGlobals());
+let logs: string[];
+beforeEach(() => {
+  logs = [];
+  vi.spyOn(console, 'info').mockImplementation((l: unknown) => void logs.push(String(l)));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('MCP server: who may call it (GC-022)', () => {
   it('reads its settings: the secret and the read-only store token only', () => {
@@ -116,21 +124,43 @@ describe('MCP server: the read tools (GC-021, GC-023)', () => {
     expect(await textOf(await call('list_orders'))).toMatch(/no production or sales order records/);
   });
 
-  it('says the figures cannot be established when the conversation is missing, unknown or expired, or the store is down (TC-043)', async () => {
+  it('answers HTTP 200 with an error and 0 figures when the conversation is missing, unknown or expired, or the store is down (TC-038)', async () => {
+    const isErrorWithout = async (res: Response, pattern: RegExp) => {
+      expect(res.status).toBe(200);
+      const r = await rpc(res);
+      expect(r.error ?? r.result?.isError).toBeTruthy();
+      const body = JSON.stringify(r);
+      expect(body).toMatch(pattern);
+      expect(body).not.toMatch(/12 480|E-PRS|EV-0012/);
+    };
     const calls = mockStore(stored);
-    expect(await textOf(await call('get_production_counts', { 'x-session-id': '' }))).toMatch(/cannot be established/);
+    await isErrorWithout(await call('get_production_counts', { 'x-session-id': '' }), /cannot be established/);
     expect(calls).toHaveLength(0);
 
     mockStore(() => null);
-    expect(await textOf(await call('get_production_counts'))).toMatch(/No figures are stored for this conversation/);
+    await isErrorWithout(await call('get_production_counts', { 'x-session-id': 'S-UNKNOWN-1' }), /No figures are stored for this conversation/);
 
     mockStore(() => new Response('', { status: 500 }));
-    expect(await textOf(await call('get_line_status'))).toMatch(/could not be reached/);
+    await isErrorWithout(await call('get_line_status'), /could not be reached/);
+  });
+
+  it('logs one read line per tool call with tool, status, size and hashed session, never a figure (GC-017 T5)', async () => {
+    mockStore(stored);
+    await rpc(await call('list_events'));
+    mockStore(() => null);
+    await rpc(await call('get_production_counts'));
+    expect(logs).toHaveLength(2);
+    const [ok, missing] = logs.map((l) => JSON.parse(l));
+    expect(ok).toMatchObject({ route: '/api/mcp', tool: 'list_events', status: 'ok' });
+    expect(ok.resultSize).toBeGreaterThan(0);
+    expect(missing).toMatchObject({ tool: 'get_production_counts', status: 'no_figures', resultSize: 0 });
+    expect(ok.sessionIdHash).toMatch(/^[0-9a-f]{16}$/);
+    for (const l of logs) expect(l).not.toMatch(new RegExp(`${SID}|EV-0012|${SECRET}|ro-token`));
   });
 
   it('reads only one conversation: another session id gets that conversation, never this one', async () => {
     const calls = mockStore(() => null);
-    await call('get_production_counts', { 'x-session-id': 'twin-other-999' });
+    await rpc(await call('get_production_counts', { 'x-session-id': 'twin-other-999' }));
     expect(calls[0].cmd).toEqual(['GET', 'figures:twin-other-999']);
   });
 
@@ -144,7 +174,7 @@ describe('MCP server: the read tools (GC-021, GC-023)', () => {
 describe('MCP server is read-only (GC-024)', () => {
   it('never issues a store command other than GET', async () => {
     const calls = mockStore(stored);
-    for (const name of TOOL_NAMES) await call(name);
+    for (const name of TOOL_NAMES) await rpc(await call(name));
     expect(calls.length).toBeGreaterThan(0);
     expect(new Set(calls.map((c) => c.cmd[0]))).toEqual(new Set(['GET']));
   });

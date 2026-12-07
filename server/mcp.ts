@@ -15,10 +15,11 @@
  * Every figure a tool returns is a line of the snapshot, verbatim, so it equals what the presenter
  * saw. The demo has no order records, so list_orders says so rather than inventing any.
  */
-import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import { createMcpHandler, McpServer, ProtocolError } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { parseFigures, type FigureParts, type StoreEnv } from './figures.js';
 import { readSnapshot, storeReadable } from './figures-read.js';
+import { logLine, sessionIdHash } from './request-log.js';
 
 export type McpEnv = { secret?: string; store: StoreEnv };
 
@@ -44,18 +45,25 @@ export function sameSecret(given: string, expected: string): boolean {
 
 const SIMULATED_NOTE = 'These are SIMULATED demo figures from the factory twin, exactly as shown to the presenter; they are not live plant data.';
 
+/**
+ * JSON-RPC error codes (server range) returned instead of a result when there is nothing to read,
+ * so the agent gets 0 figures and an explicit error (TC-038).
+ */
+export const NO_FIGURES = -32001;
+export const STORE_UNAVAILABLE = -32002;
+
 type Lookup =
   | { ok: true; parts: FigureParts; writtenAt: string }
-  | { ok: false; text: string };
+  | { ok: false; code: number; status: 'no_session' | 'no_figures' | 'store_unavailable'; message: string };
 
 async function lookup(env: McpEnv, sessionId: string | null): Promise<Lookup> {
-  if (!sessionId) return { ok: false, text: 'No conversation was given, so no figures are available. Answer that the figures cannot be established.' };
+  if (!sessionId) return { ok: false, code: NO_FIGURES, status: 'no_session', message: 'No conversation was given, so no figures are available. The figures cannot be established.' };
   try {
     const snap = await readSnapshot(env.store, sessionId);
-    if (!snap) return { ok: false, text: 'No figures are stored for this conversation (none were sent, or they expired after 15 minutes). Answer that the figures cannot be established.' };
+    if (!snap) return { ok: false, code: NO_FIGURES, status: 'no_figures', message: 'No figures are stored for this conversation (none were sent, or they expired after 15 minutes). The figures cannot be established.' };
     return { ok: true, parts: parseFigures(snap.context), writtenAt: snap.writtenAt };
   } catch {
-    return { ok: false, text: 'The figures store could not be reached. Answer that the figures cannot be established right now.' };
+    return { ok: false, code: STORE_UNAVAILABLE, status: 'store_unavailable', message: 'The figures store could not be reached. The figures cannot be established right now.' };
   }
 }
 
@@ -70,9 +78,13 @@ export function buildServer(env: McpEnv, sessionId: string | null): McpServer {
 
   const tool = (name: (typeof TOOL_NAMES)[number], title: string, description: string, render: (p: FigureParts) => string[]) =>
     server.registerTool(name, { title, description, inputSchema: empty, annotations: readOnly }, async () => {
+      const startedAt = Date.now();
       const r = await lookup(env, sessionId);
-      if (!r.ok) return text([r.text]);
-      return text([SIMULATED_NOTE, ...r.parts.header, `Figures captured at ${r.writtenAt}.`, '', ...render(r.parts)]);
+      const result = r.ok ? text([SIMULATED_NOTE, ...r.parts.header, `Figures captured at ${r.writtenAt}.`, '', ...render(r.parts)]) : null;
+      // One read-log line per tool call: tool, outcome and size only, never a figure (GC-017 T5).
+      logLine({ route: '/api/mcp', tool: name, status: r.ok ? 'ok' : r.status, resultSize: result ? result.content[0].text.length : 0, durationMs: Date.now() - startedAt, sessionIdHash: await sessionIdHash(sessionId) });
+      if (!r.ok) throw new ProtocolError(r.code, r.message);
+      return result!;
     });
 
   tool('get_production_counts', 'Production counts', 'The headline production KPIs (good output, target attainment, OEE, first-pass quality, active issues) for the period the presenter is looking at, exactly as shown on screen.', (p) =>
@@ -103,9 +115,7 @@ export async function handleMcpRequest(env: McpEnv, request: Request): Promise<R
     },
     { maxRequestBodySize: 64 * 1024 },
   );
-  try {
-    return await handler.fetch(request);
-  } finally {
-    await handler.close();
-  }
+  // Not closed here: the reply may still be streaming when fetch resolves, and the handler holds
+  // nothing between requests (one stateless instance per request).
+  return handler.fetch(request);
 }

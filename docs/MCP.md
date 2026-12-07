@@ -19,7 +19,7 @@ There are two routes, and the flag `COPILOT_FIGURES_VIA_MCP` chooses between the
    - the conversation header `x-session-id`.
 5. The MCP server reads the snapshot with the store's read-only token and returns the part that was asked for.
 
-If the store is not configured or cannot be written, that question falls back to the figures in the message. The presenter still gets an answer, and the function logs `figures: "message_fallback"`.
+If the store is not configured or cannot be written (one retry), the question stops: `/api/copilot` answers **502** `FIGURES_STORE_UNAVAILABLE` with `figures: "none"`, and the agent is not called. The agent never answers without the figures.
 
 ## Tools
 
@@ -32,7 +32,41 @@ All four tools are read-only and take no arguments. Every figure is returned exa
 | `list_orders` | A statement that the demo holds no order records (MES and ERP are not connected) |
 | `list_events` | The open issues needing attention, most severe first |
 
-When there is no conversation, no snapshot (none sent, or older than 15 minutes) or the store is down, the tool says that the figures cannot be established. It never invents them.
+When there is no conversation, no snapshot (none sent, or older than 15 minutes) or the store is down, the tool answers HTTP 200 with an MCP tool error (`isError: true`), saying that the figures cannot be established, and carries 0 figures. It never invents them.
+
+This is how the MCP standard reports a tool failure, and the MCP package does it this way. The tickets ask for a JSON-RPC error object; the effect is the same (an error and 0 figures).
+
+## Copilot answers
+
+| Status | Code | When |
+|---|---|---|
+| 200 | — | `{ ok, text, conversationId, model }` |
+| 502 | `FIGURES_STORE_UNAVAILABLE` | Flag on and the figures could not be saved. The agent was not called. `figures: "none"` |
+| 502 | `AGENT_FAILED` / `AGENT_UNREACHABLE` | The agent answered non-2xx or empty, or could not be reached |
+| 503 | `AGENT_CIRCUIT_OPEN` | The agent failed 5 times in a row. It is not called for 30 s |
+| 503 | `AGENT_NOT_CONFIGURED` | `ALARA_AGENT_URL` or `ALARA_API_KEY` is missing |
+| 504 | `AGENT_TIMEOUT` | No answer within 30 s. Never retried |
+
+## Logs
+
+- **`/api/copilot`:** one line per request, with these fields:
+  - `requestId`;
+  - `route`;
+  - `status`;
+  - `polyxOutcome` (`allowed`, or the guard's code such as `MODULE_ACTION_FORBIDDEN`);
+  - `durationMs`;
+  - `sessionIdHash`.
+- **`/api/mcp`:** one line per tool call, with these fields:
+  - `route`;
+  - `tool`;
+  - `status` (`ok`, `no_session`, `no_figures` or `store_unavailable`);
+  - `resultSize`;
+  - `durationMs`;
+  - `sessionIdHash`.
+
+`sessionIdHash` is the first 16 hex characters of SHA-256 of the conversation id. To find the MCP reads of one question, search the MCP log for the copilot line's `sessionIdHash`.
+
+Logs never carry a key, secret, token, cookie, question text or figure.
 
 ## Settings (Vercel → Settings → Environment Variables)
 
@@ -61,6 +95,15 @@ In the Ghani Factory Twin Agent, open MCP → add a server:
 - **Transport:** Streamable HTTP
 - **Header:** `x-alara-mcp-secret` set to the `ALARA_MCP_SECRET` value
 - **Header:** `x-session-id`, mapped from the agent call's `sessionId`
+
+## Turning the flag on and off
+
+- **On:** set `COPILOT_FIGURES_VIA_MCP=true` for the environment, then redeploy.
+  - **Check:** a question writes `figures:<sessionId>`.
+  - **Check:** the MCP log shows the tool reads with the same `sessionIdHash`.
+- **Off (rollback):** remove the variable or set it to `false`, then redeploy. No code change is needed.
+  - **Check:** the next question puts the figures in the message.
+  - **Check:** no `figures:` key is written.
 
 Then:
 1. Check that the four tools appear.

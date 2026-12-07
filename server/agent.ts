@@ -40,11 +40,15 @@ export type AgentRequest = {
 
 export type AgentResult =
   | { ok: true; text: string; conversationId: string | null; model: string | null }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; code: string };
 
 const MAX_QUESTION = 2000;
 const MAX_CONTEXT = 12000;
-const TIMEOUT_MS = 55_000;
+/** The agent gets 30 s and is not retried (GC-015 T4). */
+export const AGENT_TIMEOUT_MS = 30_000;
+/** After 5 consecutive failures the agent is not called for 30 s (GC-015 T6). */
+export const CIRCUIT_FAILURES = 5;
+export const CIRCUIT_OPEN_MS = 30_000;
 
 export const agentConfigured = (env: AgentEnv) => !!(env.url && env.apiKey);
 
@@ -102,36 +106,53 @@ const ERRORS: Record<number, string> = {
   503: 'The agent service is unavailable.',
 };
 
-export type FiguresRoute = 'message' | 'mcp' | 'message_fallback';
-
 /**
- * Where the figures go for this question (GC-014). With the flag on, the snapshot is written to the
- * Figures store first; if the store is not configured or cannot be written, the figures go inside
- * the message as before, so the presenter still gets an answer from the same figures.
+ * Where the figures go for this question (GC-014, GC-016). Flag off: inside the message. Flag on:
+ * written to the Figures store first (one retry inside writeSnapshot); if that fails the question
+ * stops with 502 and the agent is not called, so the agent never answers without the figures.
  */
-export async function routeFigures(env: AgentEnv, req: AgentRequest): Promise<FiguresRoute> {
+export async function routeFigures(env: AgentEnv, req: AgentRequest): Promise<'message' | 'mcp' | 'store_failed'> {
   if (!env.figuresViaMcp) return 'message';
-  if (!env.store || !storeWritable(env.store) || !req.context) return 'message_fallback';
+  if (!env.store || !storeWritable(env.store)) return 'store_failed';
   try {
     await writeSnapshot(env.store, req.sessionId, req.context);
     return 'mcp';
   } catch {
-    return 'message_fallback';
+    return 'store_failed';
   }
 }
 
-export async function invokeAgent(env: AgentEnv, req: AgentRequest): Promise<AgentResult> {
-  if (!agentConfigured(env)) return { ok: false, status: 503, error: 'No AI agent is configured on the server.' };
-  const route = await routeFigures(env, req);
-  if (route !== 'message') console.info(JSON.stringify({ route: '/api/copilot', figures: route }));
+// ── Circuit: stop calling a failing agent for a moment ─────────────────────────────────────────
+const circuit = { failures: 0, openUntil: 0 };
+/** For tests. */
+export function _resetAgentCircuit() {
+  circuit.failures = 0;
+  circuit.openUntil = 0;
+}
+const recordFailure = () => {
+  circuit.failures += 1;
+  if (circuit.failures >= CIRCUIT_FAILURES) {
+    circuit.openUntil = Date.now() + CIRCUIT_OPEN_MS;
+    circuit.failures = 0;
+  }
+};
+
+const fail = (status: number, error: string, code: string): AgentResult => ({ ok: false, status, error, code });
+
+/**
+ * Asks the agent once. A non-2xx or empty answer is 502, no answer within 30 s is 504, an agent
+ * that failed 5 times in a row is not called for 30 s (503). No failure carries a figure.
+ */
+export async function invokeAgent(env: AgentEnv, req: AgentRequest, message: string): Promise<AgentResult> {
+  if (Date.now() < circuit.openUntil) return fail(503, 'The agent is paused after repeated failures; try again in a moment.', 'AGENT_CIRCUIT_OPEN');
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), AGENT_TIMEOUT_MS);
   try {
     const res = await fetch(env.url!, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': env.apiKey! },
       body: JSON.stringify({
-        message: route === 'mcp' ? agentMessageViaMcp(req.question) : agentMessage(req.question, req.context),
+        message,
         sessionId: req.sessionId,
         conversationId: req.conversationId ?? undefined,
         metadata: { client: 'factory-twin-copilot', data: 'simulated-demo' },
@@ -140,9 +161,16 @@ export async function invokeAgent(env: AgentEnv, req: AgentRequest): Promise<Age
       signal: ctl.signal,
     });
     const json = (await res.json().catch(() => null)) as { success?: boolean; data?: { response?: unknown; conversation_id?: unknown; metadata?: { model?: unknown } } } | null;
-    if (!res.ok || !json?.success) return { ok: false, status: res.status || 502, error: ERRORS[res.status] ?? `The agent returned an error (HTTP ${res.status}).` };
+    if (!res.ok || !json?.success) {
+      recordFailure();
+      return fail(502, ERRORS[res.status] ?? `The agent returned an error (HTTP ${res.status}).`, 'AGENT_FAILED');
+    }
     const text = typeof json.data?.response === 'string' ? json.data.response.trim() : '';
-    if (!text) return { ok: false, status: 502, error: 'The agent returned an empty answer.' };
+    if (!text) {
+      recordFailure();
+      return fail(502, 'The agent returned an empty answer.', 'AGENT_FAILED');
+    }
+    circuit.failures = 0;
     return {
       ok: true,
       text,
@@ -150,8 +178,9 @@ export async function invokeAgent(env: AgentEnv, req: AgentRequest): Promise<Age
       model: typeof json.data?.metadata?.model === 'string' ? json.data.metadata.model : null,
     };
   } catch (e) {
+    recordFailure();
     const aborted = e instanceof Error && e.name === 'AbortError';
-    return { ok: false, status: 504, error: aborted ? 'The agent did not answer in time.' : 'The agent could not be reached.' };
+    return aborted ? fail(504, 'The agent did not answer in time.', 'AGENT_TIMEOUT') : fail(502, 'The agent could not be reached.', 'AGENT_UNREACHABLE');
   } finally {
     clearTimeout(timer);
   }
@@ -162,7 +191,11 @@ export async function handleCopilotRequest(env: AgentEnv, method: string, body: 
   if (method === 'GET') return { status: 200, json: { configured: agentConfigured(env) } };
   if (method !== 'POST') return { status: 405, json: { ok: false, error: 'Method not allowed' } };
   const req = parseAgentRequest(body);
-  if (!req) return { status: 400, json: { ok: false, error: 'Invalid request' } };
-  const r = await invokeAgent(env, req);
+  if (!req) return { status: 400, json: { ok: false, code: 'INVALID_REQUEST', error: 'Invalid request' } };
+  if (!agentConfigured(env)) return { status: 503, json: { ok: false, status: 503, code: 'AGENT_NOT_CONFIGURED', error: 'No AI agent is configured on the server.' } };
+  const route = await routeFigures(env, req);
+  if (route === 'store_failed')
+    return { status: 502, json: { ok: false, status: 502, code: 'FIGURES_STORE_UNAVAILABLE', error: 'The plant figures could not be saved for the agent, so no answer was requested.', figures: 'none' } };
+  const r = await invokeAgent(env, req, route === 'mcp' ? agentMessageViaMcp(req.question) : agentMessage(req.question, req.context));
   return r.ok ? { status: 200, json: r } : { status: r.status, json: r };
 }

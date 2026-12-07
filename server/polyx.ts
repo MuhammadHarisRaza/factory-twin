@@ -10,12 +10,16 @@
  *   - ends the session                                     POST /api/polyx/logout
  *   - says who is signed in and what they may do           GET  /api/polyx/me
  *   - gives the browser the public sign-in settings        GET  /api/polyx/config
+ *   - signs in a presenter opening the app from Alara OS    GET  /api/polyx/handoff-in?ticket=…
  *   - guards /api/copilot (guardCopilot)
  *
  * PolyX endpoints (relative to POLY_AUTH_BASE_URL, which ends in /v1):
  *   POST /idp/token               { code, code_verifier, client_id, redirect_uri } → { data: { accessToken, refreshToken, user } }
  *   POST /auth/refresh-token      { refreshToken } → { accessToken, refreshToken } (top level). Single use: never retried.
  *   POST /auth/authz/introspect   Bearer access token → { active, userId, tenantId, permissions: { name, modulePermissions } }
+ *   POST /idp/handoff/redeem      { ticket, client_id, redirect_uri, state, code_challenge, code_challenge_method }
+ *                                 → the same answer as /idp/authorize ({ status: 'authorized', code, state }).
+ *                                 The ticket is single use: never retried.
  *   POST /auth/logout             Bearer access token: revokes this session. (/idp/logout works only from the
  *                                 browser, with PolyX's own cookie; server-to-server it answers 200 and revokes nothing.)
  * Paths as in PolyX's SDK (@poly-x/core 0.19) and the wAI LMS (src/api/services/polyx.client.js).
@@ -72,10 +76,12 @@ const base = (env: PolyxEnv) => env.baseUrl!.trim().replace(/\/+$/, '');
 
 export type PolyxRequest = {
   method: string;
-  /** The last path segment: config | callback | refresh | logout | me. */
+  /** The last path segment: config | callback | refresh | logout | me | handoff-in. */
   action: string;
   headers: RequestHeaders;
   body: unknown;
+  /** Query parameters (handoff-in reads `ticket`). */
+  query?: Record<string, string>;
 };
 
 export type RequestHeaders = {
@@ -112,6 +118,8 @@ export function toResponse(r: HttpResult): Response {
   for (const c of r.setCookies ?? []) headers.append('set-cookie', c);
   if (r.location) {
     headers.set('location', r.location);
+    // A redirect may leave a URL that carried a handoff ticket: never pass it on as a referrer.
+    headers.set('referrer-policy', 'no-referrer');
     return new Response(null, { status: r.status, headers });
   }
   if (r.json === undefined) return new Response(null, { status: r.status, headers });
@@ -185,18 +193,22 @@ type PolyxAnswer = { status: number; data: Record<string, unknown> | null; etag:
 class PolyxUnavailable extends Error {}
 
 const TIMEOUT_MS = 8000;
+/** The permission check (introspection) gets 3 s and is not retried (GC-001 T2). */
+export const INTROSPECT_TIMEOUT_MS = 3000;
+/** The code exchange at /idp/token gets 5 s and is never retried: the code is single use (GC-002 T2). */
+export const EXCHANGE_TIMEOUT_MS = 5000;
 
 /**
  * One call to PolyX. 4xx answers are returned (they say something about this person); a network
- * failure, timeout or 5xx throws PolyxUnavailable. `retry` only for idempotent calls (introspect):
- * a sign-in code and a refresh token are single-use and are never sent twice.
+ * failure, timeout or 5xx throws PolyxUnavailable. No call is retried: introspection must answer within
+ * 3 s (GC-001), and a sign-in code, handoff ticket or refresh token is single use and never sent twice.
  */
-async function polyxCall(env: PolyxEnv, path: string, opts: { body?: unknown; bearer?: string; etag?: string; retry?: boolean } = {}): Promise<PolyxAnswer> {
-  const attempts = opts.retry ? 2 : 1;
+async function polyxCall(env: PolyxEnv, path: string, opts: { body?: unknown; bearer?: string; etag?: string; timeoutMs?: number } = {}): Promise<PolyxAnswer> {
+  const attempts = 1;
   let last: unknown = null;
   for (let i = 0; i < attempts; i += 1) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => ctl.abort(), opts.timeoutMs ?? TIMEOUT_MS);
     try {
       const headers: Record<string, string> = { 'content-type': 'application/json' };
       if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
@@ -376,7 +388,7 @@ export async function requireUser(env: PolyxEnv, cookieHeader: string | undefine
   if (!hit || Date.now() - hit.checkedAt >= CACHE_TTL_MS) {
     let res: PolyxAnswer;
     try {
-      res = await polyxCall(env, '/auth/authz/introspect', { bearer: token, etag: hit?.etag ?? undefined, retry: true });
+      res = await polyxCall(env, '/auth/authz/introspect', { bearer: token, etag: hit?.etag ?? undefined, timeoutMs: INTROSPECT_TIMEOUT_MS });
     } catch {
       return { ok: false, result: UNAVAILABLE };
     }
@@ -431,16 +443,14 @@ function displayName(u: Record<string, unknown> | null): string | null {
   return parts.length ? parts.join(' ') : null;
 }
 
-async function callback(env: PolyxEnv, req: PolyxRequest, secure: boolean): Promise<HttpResult> {
-  const b = obj(req.body);
-  const code = str(b?.code);
-  const verifier = str(b?.code_verifier);
-  if (!code || !verifier || code.length > 2048 || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) {
-    return { status: 400, json: { ok: false, code: 'INVALID_REQUEST', error: 'code and code_verifier are required.' } };
-  }
+/**
+ * Swaps a one-time sign-in code for tokens and sets the session cookies. Shared by the sign-in form
+ * (callback) and the Alara OS handoff (handoffIn). No cookie is set on any failure.
+ */
+async function exchangeCode(env: PolyxEnv, code: string, verifier: string, secure: boolean, timeoutMs = EXCHANGE_TIMEOUT_MS): Promise<HttpResult> {
   let res: PolyxAnswer;
   try {
-    res = await polyxCall(env, '/idp/token', { body: { code, code_verifier: verifier, client_id: env.clientId!.trim(), redirect_uri: env.redirectUri!.trim() } });
+    res = await polyxCall(env, '/idp/token', { body: { code, code_verifier: verifier, client_id: env.clientId!.trim(), redirect_uri: env.redirectUri!.trim() }, timeoutMs });
   } catch {
     return UNAVAILABLE;
   }
@@ -450,6 +460,91 @@ async function callback(env: PolyxEnv, req: PolyxRequest, secure: boolean): Prom
   }
   const user = JSON.stringify({ name: displayName(t.user)?.slice(0, 120) ?? null, email: str(t.user?.email)?.slice(0, 200) ?? null });
   return { status: 200, json: { ok: true }, setCookies: [...tokenCookies(secure, { accessToken: t.accessToken, refreshToken: t.refreshToken }), cookie(USER_COOKIE, user, secure)] };
+}
+
+async function callback(env: PolyxEnv, req: PolyxRequest, secure: boolean): Promise<HttpResult> {
+  const b = obj(req.body);
+  const code = str(b?.code);
+  const verifier = str(b?.code_verifier);
+  if (!code || !verifier || code.length > 2048 || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) {
+    return { status: 400, json: { ok: false, code: 'INVALID_REQUEST', error: 'code and code_verifier are required.' } };
+  }
+  return exchangeCode(env, code, verifier, secure);
+}
+
+// ── Opening from Alara OS (the PolyX workspace handoff) ────────────────────────────────────────
+
+const base64Url = (bytes: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+const randomString = (byteLength: number) => base64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
+
+/** PKCE verifier, its S256 challenge and a state, made and used inside one request: nothing is stored. */
+async function serverPkce(): Promise<{ verifier: string; challenge: string; state: string }> {
+  const verifier = randomString(32);
+  const challenge = base64Url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  return { verifier, challenge, state: randomString(16) };
+}
+
+/** The handoff calls to PolyX each get 5 s and are never retried (the ticket and the code are single use). */
+const HANDOFF_TIMEOUT_MS = 5000;
+
+/** A ticket is an opaque string from PolyX; anything else is refused before PolyX is called. */
+const TICKET_PATTERN = /^[A-Za-z0-9._~-]{8,512}$/;
+
+/** After the handoff: the app on success, the sign-in form (the app's root without a session) otherwise. */
+const APP_PATH = '/';
+const SIGN_IN_PATH = '/';
+
+export type HandoffOutcome = 'signed_in' | 'no_ticket' | 'not_enabled' | 'refused' | 'unreachable' | 'exchange_failed';
+
+/** One log line per opening. Never the ticket, the query string, a code or a token. */
+function logHandoff(outcome: HandoffOutcome, startedAt: number) {
+  console.info(JSON.stringify({ route: '/api/polyx/handoff-in', requestId: crypto.randomUUID(), outcome, durationMs: Date.now() - startedAt }));
+}
+
+/**
+ * GET /api/polyx/handoff-in?ticket=… — Alara OS opens this when Ghani is chosen in Micro Apps.
+ * PolyX minted the ticket for this app (single use, 120 s). It is redeemed at PolyX, which answers
+ * like a password sign-in with a one-time code; the code is swapped with the same exchange as the
+ * sign-in form. The ticket is the proof that the opening came from Alara OS: without a valid one,
+ * nobody is signed in automatically. Every failure goes to the sign-in form with no cookie set.
+ */
+async function handoffIn(env: PolyxEnv, req: PolyxRequest, secure: boolean): Promise<HttpResult> {
+  const startedAt = Date.now();
+  const toSignIn = (outcome: HandoffOutcome): HttpResult => {
+    logHandoff(outcome, startedAt);
+    return { status: 302, location: SIGN_IN_PATH };
+  };
+  const mode = polyxMode(env);
+  if (mode === 'disabled' || mode === 'misconfigured') return toSignIn('not_enabled');
+  const ticket = req.query?.ticket ?? '';
+  if (!TICKET_PATTERN.test(ticket)) return toSignIn('no_ticket');
+
+  const pkce = await serverPkce();
+  let res: PolyxAnswer;
+  try {
+    res = await polyxCall(env, '/idp/handoff/redeem', {
+      body: { ticket, client_id: env.clientId!.trim(), redirect_uri: env.redirectUri!.trim(), state: pkce.state, code_challenge: pkce.challenge, code_challenge_method: 'S256' },
+      timeoutMs: HANDOFF_TIMEOUT_MS,
+    });
+  } catch {
+    return toSignIn('unreachable');
+  }
+  // The authorize answer, at the top level (as /idp/authorize sends it) or inside `data`.
+  const answer = res.data && res.data.status === undefined ? obj(res.data.data) : res.data;
+  const code = str(answer?.code);
+  const state = str(answer?.state);
+  // Anything but a direct sign-in (refused, expired, reused, or a workspace or two-step step) ends at the form.
+  if (res.status !== 200 || answer?.status !== 'authorized' || !code || (state !== null && state !== pkce.state)) return toSignIn('refused');
+
+  const exchanged = await exchangeCode(env, code, pkce.verifier, secure, HANDOFF_TIMEOUT_MS);
+  if (exchanged.status !== 200 || !exchanged.setCookies?.length) return toSignIn(exchanged.status === 503 ? 'unreachable' : 'exchange_failed');
+  logHandoff('signed_in', startedAt);
+  return { status: 302, location: APP_PATH, setCookies: exchanged.setCookies };
 }
 
 async function refresh(env: PolyxEnv, req: PolyxRequest, secure: boolean): Promise<HttpResult> {
@@ -508,6 +603,9 @@ export async function handlePolyxRequest(env: PolyxEnv, req: PolyxRequest): Prom
     return r.ok ? { status: 200, json: { mode, user: r.authz } } : r.result;
   }
 
+  // Opening from Alara OS: a top-level navigation (GET), so no Origin check; the ticket is the credential.
+  if (action === 'handoff-in' && method === 'GET') return handoffIn(env, req, secure);
+
   if (method !== 'POST' || !['callback', 'refresh', 'logout'].includes(action)) return { status: 404, json: { ok: false, error: 'Not found' } };
   if (!sameOrigin(req.headers)) return FORBIDDEN_ORIGIN;
   // Logout works in every mode, so stale cookies can always be cleared.
@@ -519,19 +617,33 @@ export async function handlePolyxRequest(env: PolyxEnv, req: PolyxRequest): Prom
 
 // ── The copilot guard ─────────────────────────────────────────────────────────────────────────
 
+/** What a data route learns about the caller when the guard lets the request through. */
+export type GuardContext = { userId: string; organizationId: string | null; permissions: ModuleAccess; admin: boolean } | null;
+
+export type GuardOutcome = { ok: true; context: GuardContext } | { ok: false; result: HttpResult };
+
 /**
- * Runs before /api/copilot. Returns the response to send instead, or null to go ahead.
- * - required:  a signed-in person whose role grants copilot:read
- * - optional:  visitors without a session pass (the app is open); signed-in people are checked
- * - disabled:  everyone passes (today's behaviour)
- * - misconfigured: nobody passes
+ * The Poly-X guard for every /api data route (GC-001). `need` is the module and action the route
+ * serves: copilot read for /api/copilot, production read for /api/vision.
+ * - required:  a signed-in person whose role grants `need`; the context says who it is
+ * - optional:  visitors without a session pass with no context (the app is open); signed-in people are checked
+ * - disabled:  everyone passes with no context
+ * - misconfigured: nobody passes (503 POLYX_MISCONFIGURED)
+ * A cross-site POST is refused first (403 FORBIDDEN_ORIGIN).
  */
-export async function guardCopilot(env: PolyxEnv, method: string, headers: RequestHeaders): Promise<HttpResult | null> {
-  if (method === 'POST' && !sameOrigin(headers)) return FORBIDDEN_ORIGIN;
+export async function guardRoute(env: PolyxEnv, need: Need, method: string, headers: RequestHeaders): Promise<GuardOutcome> {
+  if (method === 'POST' && !sameOrigin(headers)) return { ok: false, result: FORBIDDEN_ORIGIN };
   const mode = polyxMode(env);
-  if (mode === 'disabled') return null;
-  if (mode === 'misconfigured') return { status: 503, json: { ok: false, code: 'POLYX_MISCONFIGURED', error: 'Sign-in is misconfigured.' } };
-  if (mode === 'optional' && !hasSession(headers.cookie)) return null;
-  const r = await requireUser(env, headers.cookie, { module: 'copilot', access: 'read' });
-  return r.ok ? null : r.result;
+  if (mode === 'disabled') return { ok: true, context: null };
+  if (mode === 'misconfigured') return { ok: false, result: { status: 503, json: { ok: false, code: 'POLYX_MISCONFIGURED', error: 'Sign-in is misconfigured.' } } };
+  if (mode === 'optional' && !hasSession(headers.cookie)) return { ok: true, context: null };
+  const r = await requireUser(env, headers.cookie, need);
+  if (!r.ok) return { ok: false, result: r.result };
+  return { ok: true, context: { userId: r.authz.userId, organizationId: r.authz.workspaceId, permissions: r.authz.modules, admin: r.authz.admin } };
+}
+
+/** The guard of /api/copilot: copilot read. Returns the response to send instead, or null to go ahead. */
+export async function guardCopilot(env: PolyxEnv, method: string, headers: RequestHeaders): Promise<HttpResult | null> {
+  const g = await guardRoute(env, { module: 'copilot', access: 'read' }, method, headers);
+  return g.ok ? null : g.result;
 }

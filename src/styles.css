@@ -1793,3 +1793,29 @@ a.nav-item {
   color: var(--text-3);
   font-size: var(--fs-13, 13px);
 }
+
+/* Floating chat button (src/ui/copilot/FloatingChatButton.tsx): above the page, below drawers (60+). */
+.fab-chat {
+  position: fixed;
+  z-index: 40;
+  right: 20px;
+  bottom: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--accent-strong);
+  border-radius: 50%;
+  background: var(--accent);
+  color: #0c1116;
+  box-shadow: 0 6px 18px #00000059;
+  cursor: pointer;
+}
+.fab-chat:hover {
+  background: var(--accent-strong);
+}
+.fab-chat:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 3px;
+}

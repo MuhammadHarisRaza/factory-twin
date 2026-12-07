@@ -68,7 +68,7 @@ describe('overview insights feed', () => {
       expect(r.line.length).toBeGreaterThan(0);
       expect(r.line.length).toBeLessThanOrEqual(240);
       expect(r.where.length).toBeGreaterThan(0);
-      if (r.since) expect(r.since).toMatch(/^since (\w{3}, \d+ \w{3} )?\d\d:\d\d$/);
+      if (r.since) expect(r.since).toMatch(/^since (\w{3},? \d+ \w{3} )?\d\d:\d\d$/);
     }
     const kiln = f.rows.find((r) => r.ruleId === 'DQ-SOURCE')!;
     expect(kiln).toBeDefined();

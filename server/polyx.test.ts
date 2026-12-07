@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import polyxSource from './polyx.ts?raw';
+import copilotFunctionSource from '../api/copilot.ts?raw';
+import polyxFunctionSource from '../api/polyx/[action].ts?raw';
 import {
   _clearPolyxCache,
+  EXCHANGE_TIMEOUT_MS,
   guardCopilot,
+  guardRoute,
+  INTROSPECT_TIMEOUT_MS,
   handlePolyxRequest,
   normalizeModulePermissions,
   parseCookies,
@@ -246,12 +252,12 @@ describe('permissions', () => {
     expect(await requireUser(env, '')).toMatchObject({ ok: false, result: { status: 401, json: { code: 'TOKEN_REQUIRED', shouldRelogin: true } } });
   });
 
-  it('fails closed when PolyX is unreachable (one retry)', async () => {
+  it('fails closed when PolyX is unreachable, with exactly 1 call (no retry, TC-077)', async () => {
     mockFetch(() => {
       throw new Error('down');
     });
-    expect(await requireUser(env, `polyx_access=${jwt(600)}`)).toMatchObject({ ok: false, result: { status: 503 } });
-    expect(calls).toHaveLength(2);
+    expect(await requireUser(env, `polyx_access=${jwt(600)}`)).toMatchObject({ ok: false, result: { status: 503, json: { code: 'AUTHZ_UPSTREAM_UNAVAILABLE' } } });
+    expect(calls).toHaveLength(1);
   });
 });
 
@@ -293,5 +299,349 @@ describe('copilot guard', () => {
     expect(await guardCopilot({ onVercel: false }, 'POST', HOST)).toBeNull();
     expect(await guardCopilot({ onVercel: true }, 'GET', HOST)).toMatchObject({ status: 503 });
     expect(await guardCopilot({ onVercel: false }, 'POST', { host: 'app.example', origin: 'https://evil.example' })).toMatchObject({ status: 403 });
+  });
+});
+
+// ── GC-006 / GC-008: opening from Alara OS (handoff-in) ─────────────────────────────────────────
+
+describe('handoff-in (opening from Alara OS)', () => {
+  const TICKET = 'tkt_9f8e7d6c5b4a3f2e1d0c';
+  const handoff = (query: Record<string, string> = { ticket: TICKET }, e: PolyxEnv = env) =>
+    handlePolyxRequest(e, { action: 'handoff-in', method: 'GET', headers: { host: 'app.example' }, body: null, query });
+  const authorized = (init: RequestInit, extra: Record<string, unknown> = {}) =>
+    Response.json({ status: 'authorized', code: 'CODE1', state: bodyOf({ url: '', init }).state, ...extra });
+  const tokenIssued = () => Response.json({ data: { accessToken: 'AT', refreshToken: 'RT', user: { email: 'presenter@example.com', name: 'Presenter' } } });
+  const toSignIn = { status: 302, location: '/' };
+  let logs: string[];
+  beforeEach(() => {
+    logs = [];
+    vi.spyOn(console, 'info').mockImplementation((line: unknown) => void logs.push(String(line)));
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('redeems a valid ticket, swaps the code with PKCE and signs the presenter in (TC-010)', async () => {
+    mockFetch((url, init) => (url.endsWith('/idp/handoff/redeem') ? authorized(init) : tokenIssued()));
+    const r = await handoff();
+    expect(r).toMatchObject({ status: 302, location: '/' });
+    expect(r.setCookies).toHaveLength(3);
+    for (const c of r.setCookies!) expect(c).toMatch(/HttpOnly; SameSite=Lax; Secure/);
+
+    expect(calls.map((c) => c.url)).toEqual([`${BASE}/idp/handoff/redeem`, `${BASE}/idp/token`]);
+    const redeem = bodyOf(calls[0]);
+    expect(redeem).toMatchObject({ ticket: TICKET, client_id: 'pk_live_abc', redirect_uri: env.redirectUri, code_challenge_method: 'S256' });
+    expect(redeem.state).toMatch(/^[A-Za-z0-9_-]{16,}$/);
+    // The verifier sent to /idp/token is the one whose S256 challenge went to the redeem call.
+    const token = bodyOf(calls[1]);
+    expect(token).toMatchObject({ code: 'CODE1', client_id: 'pk_live_abc', redirect_uri: env.redirectUri });
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(token.code_verifier)));
+    const challenge = btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    expect(redeem.code_challenge).toBe(challenge);
+  });
+
+  it('accepts the authorize answer nested in data', async () => {
+    mockFetch((url, init) => (url.endsWith('/idp/handoff/redeem') ? Response.json({ data: { status: 'authorized', code: 'CODE1', state: bodyOf({ url, init }).state } }) : tokenIssued()));
+    expect((await handoff()).setCookies).toHaveLength(3);
+  });
+
+  it('sends the presenter to the sign-in form, with no cookie and no PolyX call, when the ticket is missing or malformed (TC-011)', async () => {
+    mockFetch(() => tokenIssued());
+    for (const query of [{}, { ticket: '' }, { ticket: 'a b<script>' }, { ticket: 'x'.repeat(600) }] as Record<string, string>[]) {
+      const r = await handoff(query);
+      expect(r).toEqual(toSignIn);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('sends the presenter to the sign-in form with no cookie when PolyX refuses the ticket (expired, reused or refused) (TC-011)', async () => {
+    for (const refusal of [
+      Response.json({ code: 'HANDOFF_TICKET_EXPIRED' }, { status: 400 }),
+      Response.json({ code: 'HANDOFF_TICKET_USED' }, { status: 410 }),
+      Response.json({ code: 'FORBIDDEN' }, { status: 403 }),
+    ]) {
+      mockFetch(() => refusal);
+      expect(await handoff()).toEqual(toSignIn);
+      expect(calls).toHaveLength(1); // redeem only: never retried, no token exchange
+    }
+  });
+
+  it('does not sign in when PolyX asks for another step (workspace choice or two-step code)', async () => {
+    for (const step of [{ status: 'select_tenant', tenants: [] }, { status: 'verification_required', challengeId: 'c1' }]) {
+      mockFetch(() => Response.json(step));
+      expect(await handoff()).toEqual(toSignIn);
+    }
+  });
+
+  it('refuses an answer whose state is not the one it sent', async () => {
+    mockFetch((url) => (url.endsWith('/idp/handoff/redeem') ? Response.json({ status: 'authorized', code: 'CODE1', state: 'someone-else' }) : tokenIssued()));
+    expect(await handoff()).toEqual(toSignIn);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('sends the presenter to the sign-in form with no cookie when PolyX is unreachable at redeem or at the token exchange (TC-012)', async () => {
+    mockFetch(() => new Response('', { status: 502 }));
+    expect(await handoff()).toEqual(toSignIn);
+    expect(calls).toHaveLength(1);
+
+    mockFetch((url, init) => (url.endsWith('/idp/handoff/redeem') ? authorized(init) : new Response('', { status: 503 })));
+    expect(await handoff()).toEqual(toSignIn);
+    expect(calls).toHaveLength(2); // the code is single use: the exchange is not retried
+  });
+
+  it('gives up after 5 s when PolyX does not answer (TC-012)', async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetch((_url, init) => new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')))));
+      let done = false;
+      const pending = handoff().finally(() => (done = true));
+      await vi.waitFor(() => expect(calls).toHaveLength(1)); // the redeem call has started (after the PKCE digest)
+      await vi.advanceTimersByTimeAsync(4800); // waitFor itself may have moved the clock by one 50 ms step
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(await pending).toEqual(toSignIn);
+      expect(calls).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sets no cookie when the token exchange fails', async () => {
+    mockFetch((url, init) => (url.endsWith('/idp/handoff/redeem') ? authorized(init) : Response.json({ code: 'INVALID_GRANT' }, { status: 400 })));
+    expect(await handoff()).toEqual(toSignIn);
+  });
+
+  it('never signs anyone in when sign-in is disabled or misconfigured', async () => {
+    mockFetch(() => tokenIssued());
+    expect(await handoff({ ticket: TICKET }, { ...env, authRequired: 'false' })).toEqual(toSignIn);
+    expect(await handoff({ ticket: TICKET }, { onVercel: true })).toEqual(toSignIn);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('answers only GET', async () => {
+    mockFetch(() => tokenIssued());
+    const r = await handlePolyxRequest(env, { action: 'handoff-in', method: 'POST', headers: HOST, body: null, query: { ticket: TICKET } });
+    expect(r.status).toBe(404);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('logs one line per opening with the outcome, never the ticket or a token (TC-013)', async () => {
+    mockFetch((url, init) => (url.endsWith('/idp/handoff/redeem') ? authorized(init) : tokenIssued()));
+    await handoff({ ticket: 'TICKET-LOG-1-abcdef' });
+    mockFetch(() => Response.json({ code: 'HANDOFF_TICKET_USED' }, { status: 410 }));
+    await handoff({ ticket: 'TICKET-LOG-1-abcdef' });
+    expect(logs).toHaveLength(2);
+    expect(logs.map((l) => JSON.parse(l).outcome)).toEqual(['signed_in', 'refused']);
+    for (const l of logs) {
+      expect(l).not.toMatch(/TICKET-LOG-1|ticket=|CODE1|"AT"|"RT"/);
+      expect(JSON.parse(l)).toMatchObject({ route: '/api/polyx/handoff-in', requestId: expect.any(String), durationMs: expect.any(Number) });
+    }
+  });
+
+  it('marks every redirect no-referrer, so the ticket cannot leak as a referrer (TC-013)', async () => {
+    const { toResponse } = await import('./polyx');
+    const res = toResponse({ status: 302, location: '/', setCookies: ['a=1'] });
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(res.headers.get('location')).toBe('/');
+  });
+});
+
+// ── GC-001: the Poly-X guard ──────────────────────────────────────────────────────────────────────
+
+describe('GC-001: the Poly-X guard for every data route', () => {
+  const session = (token = jwt(600)) => ({ ...HOST, cookie: `polyx_access=${token}` });
+
+  it('takes the module and action, and returns who the caller is (T1)', async () => {
+    mockFetch(() => introspection({ production: { read: true, write: false }, copilot: { read: true } }));
+    const g = await guardRoute(env, { module: 'production', access: 'read' }, 'POST', session());
+    expect(g).toEqual({ ok: true, context: { userId: 'u1', organizationId: 'ws1', permissions: { production: { read: true, write: false }, copilot: { read: true, write: false } }, admin: false } });
+    const refused = await guardRoute(env, { module: 'quality', access: 'read' }, 'POST', session());
+    expect(refused).toMatchObject({ ok: false, result: { status: 403, json: { code: 'MODULE_ACTION_FORBIDDEN', module: 'quality', access: 'read' } } });
+  });
+
+  it('has no per-route copy of the guard: the functions call it, and only server/polyx.ts introspects (T1)', () => {
+    expect(copilotFunctionSource + polyxFunctionSource).not.toMatch(/requireUser|authz\/introspect/);
+    expect(polyxSource.match(/'\/auth\/authz\/introspect'/g)).toHaveLength(1);
+    expect(polyxSource).toMatch(/export async function guardCopilot[\s\S]{0,200}guardRoute\(env, \{ module: 'copilot', access: 'read' \}/);
+  });
+
+  it('gives introspection 3 s: 2.5 s answers, 3.5 s is 503 after about 3 s, 1 call each (T2, TC-079)', async () => {
+    expect(INTROSPECT_TIMEOUT_MS).toBe(3000);
+    vi.useFakeTimers();
+    try {
+      for (const [delay, expected] of [[2500, 200], [3500, 503]] as const) {
+        _clearPolyxCache();
+        mockFetch((_u, init) => new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(introspection({ copilot: { read: true } })), delay);
+          init.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+        }));
+        let settledAt = -1;
+        let started = 0;
+        const pending = guardCopilot(env, 'POST', session()).then((r) => ((settledAt = Date.now() - started), r));
+        await vi.waitFor(() => expect(calls).toHaveLength(1), { interval: 1 }); // the call has started (after hashing the token)
+        started = Date.now();
+        await vi.advanceTimersByTimeAsync(4000);
+        const r = await pending;
+        if (expected === 200) expect(r).toBeNull();
+        else {
+          expect(r).toMatchObject({ status: 503, json: { code: 'AUTHZ_UPSTREAM_UNAVAILABLE' } });
+          expect(settledAt).toBeGreaterThanOrEqual(2950); // about 3 s (waitFor may move the clock a step)
+          expect(settledAt).toBeLessThan(3500);
+        }
+        expect(calls).toHaveLength(1);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('answers an invalid session with 401, the Poly-X code and shouldRelogin, serving nothing (T3, TC-068, TC-072, TC-073)', async () => {
+    mockFetch(() => introspection({ copilot: { read: true } }));
+    expect(await guardCopilot(env, 'POST', HOST)).toMatchObject({ status: 401, json: { code: 'TOKEN_REQUIRED', shouldRelogin: true } });
+    expect(await guardCopilot(env, 'POST', { ...HOST, cookie: 'polyx_refresh=r1' })).toMatchObject({ status: 401, json: { code: 'ACCESS_TOKEN_EXPIRED', shouldRelogin: false } });
+    expect(calls).toHaveLength(0);
+
+    mockFetch(() => Response.json({ code: 'ACCESS_TOKEN_EXPIRED' }, { status: 401 }));
+    expect(await guardCopilot(env, 'POST', session(jwt(600, 'x')))).toMatchObject({ status: 401, json: { code: 'ACCESS_TOKEN_EXPIRED', shouldRelogin: false } });
+
+    mockFetch(() => Response.json({ code: 'SESSION_EXPIRED' }, { status: 401 }));
+    expect(await guardCopilot(env, 'POST', session(jwt(600, 'revoked')))).toMatchObject({ status: 401, json: { code: 'SESSION_EXPIRED', shouldRelogin: true } });
+  });
+
+  it('answers 403 MODULE_ACTION_FORBIDDEN with module and access to a session with no module permissions (T4, TC-007)', async () => {
+    mockFetch(() => introspection({}));
+    expect(await guardCopilot(env, 'POST', session())).toEqual({ status: 403, json: { ok: false, code: 'MODULE_ACTION_FORBIDDEN', error: 'Your PolyX role does not allow this.', module: 'copilot', access: 'read' } });
+  });
+
+  it('refuses a cross-site POST with 403 FORBIDDEN_ORIGIN before asking Poly-X, and lets the own origin through (T5, TC-076)', async () => {
+    mockFetch(() => introspection({ copilot: { read: true } }));
+    expect(await guardCopilot(env, 'POST', { ...session(), origin: 'https://evil.example' })).toMatchObject({ status: 403, json: { code: 'FORBIDDEN_ORIGIN' } });
+    expect(calls).toHaveLength(0);
+    expect(await guardCopilot(env, 'POST', session())).toBeNull();
+  });
+
+  it('answers 503 AUTHZ_UPSTREAM_UNAVAILABLE while Poly-X is down, and 200 again once it is back (T7, TC-077, TC-078)', async () => {
+    const token = jwt(600, 'recover');
+    mockFetch(() => new Response('', { status: 502 }));
+    expect(await guardCopilot(env, 'POST', session(token))).toMatchObject({ status: 503, json: { code: 'AUTHZ_UPSTREAM_UNAVAILABLE' } });
+    mockFetch(() => introspection({ copilot: { read: true } }));
+    expect(await guardCopilot(env, 'POST', session(token))).toBeNull();
+  });
+
+  it('fails closed with a Poly-X setting missing: me 503 POLYX_MISCONFIGURED with user null, copilot never 200 (T8, TC-080)', async () => {
+    mockFetch(() => introspection({ copilot: { read: true } }));
+    const broken: PolyxEnv = { ...env, clientId: undefined };
+    expect(await handlePolyxRequest(broken, req('me', 'GET'))).toMatchObject({ status: 503, json: { code: 'POLYX_MISCONFIGURED', user: null } });
+    expect(await guardCopilot(broken, 'POST', HOST)).toMatchObject({ status: 503, json: { code: 'POLYX_MISCONFIGURED' } });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('leaves the organization-id check out until the client decides (T6, TC-075 pending)', () => {
+    expect(polyxSource).not.toMatch(/organization-id/i);
+  });
+});
+
+// ── GC-002: token exchange and cookies ────────────────────────────────────────────────────────────
+
+describe('GC-002: the token exchange and the httpOnly cookies', () => {
+  const CODE = 'CODE-SECRET-123';
+  const callbackBody = { code: CODE, code_verifier: VERIFIER };
+  const tokens = () => Response.json({ data: { accessToken: 'ACCESS-SECRET', refreshToken: 'REFRESH-SECRET', user: { email: 'p@example.com' } } });
+  let logged: string[];
+  beforeEach(() => {
+    logged = [];
+    for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => void logged.push(a.map(String).join(' ')));
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('has one exchange: the callback and the handoff both use exchangeCode, and nothing else calls /idp/token (T1)', () => {
+    expect(polyxSource.match(/'\/idp\/token'/g)).toHaveLength(1);
+    expect(polyxSource).toMatch(/async function callback[\s\S]*?return exchangeCode\(env, code, verifier, secure\)/);
+    expect(polyxSource).toMatch(/async function handoffIn[\s\S]*?await exchangeCode\(env, code, pkce\.verifier, secure, HANDOFF_TIMEOUT_MS\)/);
+  });
+
+  it('sets 3 cookies, each HttpOnly, Secure and SameSite, on success (T3, T4)', async () => {
+    mockFetch(() => tokens());
+    const r = await handlePolyxRequest(env, req('callback', 'POST', HOST, callbackBody));
+    expect(r.status).toBe(200);
+    expect(r.setCookies).toHaveLength(3);
+    for (const c of r.setCookies!) expect(c).toMatch(/; HttpOnly; SameSite=Lax; Secure/);
+  });
+
+  it('gives /idp/token 5 s, then answers 503 with no cookie after 1 call (T2, T4)', async () => {
+    expect(EXCHANGE_TIMEOUT_MS).toBe(5000);
+    vi.useFakeTimers();
+    try {
+      mockFetch((_u, init) => new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')))));
+      let done = false;
+      const pending = handlePolyxRequest(env, req('callback', 'POST', HOST, callbackBody)).finally(() => (done = true));
+      await vi.advanceTimersByTimeAsync(4900);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      const r = await pending;
+      expect(r).toMatchObject({ status: 503, json: { code: 'AUTHZ_UPSTREAM_UNAVAILABLE' } });
+      expect(r.setCookies).toBeUndefined();
+      expect(calls).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('passes a Poly-X error through with no cookie (T4)', async () => {
+    mockFetch(() => Response.json({ code: 'INVALID_GRANT', message: 'Code expired' }, { status: 400 }));
+    const r = await handlePolyxRequest(env, req('callback', 'POST', HOST, callbackBody));
+    expect(r).toMatchObject({ status: 400, json: { ok: false, code: 'INVALID_GRANT' } });
+    expect(r.setCookies).toBeUndefined();
+  });
+
+  it('logs no code, verifier or token on success or failure (T5)', async () => {
+    mockFetch(() => tokens());
+    await handlePolyxRequest(env, req('callback', 'POST', HOST, callbackBody));
+    mockFetch(() => Response.json({ code: 'INVALID_GRANT' }, { status: 400 }));
+    await handlePolyxRequest(env, req('callback', 'POST', HOST, callbackBody));
+    for (const line of logged) expect(line).not.toMatch(new RegExp(`${CODE}|${VERIFIER}|ACCESS-SECRET|REFRESH-SECRET`));
+  });
+});
+
+// ── GC-003: the sign-in routes ────────────────────────────────────────────────────────────────────
+
+describe('GC-003: the sign-in routes', () => {
+  it('config, me, callback and logout answer without a session and never with 401 (T1, TC-070)', async () => {
+    mockFetch(() => Response.json({}));
+    const results = await Promise.all([
+      handlePolyxRequest(env, req('config', 'GET')),
+      handlePolyxRequest(env, req('me', 'GET')),
+      handlePolyxRequest(env, req('callback', 'POST', HOST, {})),
+      handlePolyxRequest(env, req('logout', 'POST')),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([200, 200, 400, 200]);
+    expect(results[1].json).toMatchObject({ user: null });
+    expect(results[2].json).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refresh without a refresh cookie: 401 REFRESH_TOKEN_REQUIRED, shouldRelogin, cookies cleared (T2, TC-071)', async () => {
+    mockFetch(() => Response.json({}));
+    const r = await handlePolyxRequest(env, req('refresh', 'POST'));
+    expect(r).toMatchObject({ status: 401, json: { ok: false, code: 'REFRESH_TOKEN_REQUIRED', shouldRelogin: true } });
+    expect(r.setCookies).toHaveLength(3);
+    for (const c of r.setCookies!) expect(c).toMatch(/Max-Age=0/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('callback and refresh answer 503 after 1 call when Poly-X is down; callback sets no cookie (T4)', async () => {
+    mockFetch(() => {
+      throw new Error('down');
+    });
+    const cb = await handlePolyxRequest(env, req('callback', 'POST', HOST, { code: 'c1', code_verifier: VERIFIER }));
+    expect(cb).toMatchObject({ status: 503 });
+    expect(cb.setCookies).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    mockFetch(() => {
+      throw new Error('down');
+    });
+    expect(await handlePolyxRequest(env, req('refresh', 'POST', { ...HOST, cookie: 'polyx_refresh=r1' }))).toMatchObject({ status: 503 });
+    expect(calls).toHaveLength(1);
   });
 });

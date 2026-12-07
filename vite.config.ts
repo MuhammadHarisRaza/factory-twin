@@ -1,7 +1,8 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { handleCopilotRequest } from './server/agent';
-import { guardCopilot, handlePolyxRequest, readPolyxEnv, type HttpResult, type RequestHeaders } from './server/polyx';
+import { readAgentEnv } from './server/agent';
+import { serveCopilot } from './server/copilot-route';
+import { handlePolyxRequest, readPolyxEnv, type HttpResult, type RequestHeaders } from './server/polyx';
 
 // Node's request and response (this project has no @types/node, so their shapes are declared here).
 type NodeReq = { method?: string; url?: string; headers: Record<string, string | string[] | undefined>; on: (ev: string, fn: (chunk?: unknown) => void) => void };
@@ -35,6 +36,7 @@ const send = (res: NodeRes, r: HttpResult) => {
   if (r.setCookies?.length) res.setHeader('set-cookie', r.setCookies);
   if (r.location) {
     res.setHeader('location', r.location);
+    res.setHeader('referrer-policy', 'no-referrer');
     return res.end();
   }
   res.setHeader('content-type', 'application/json');
@@ -58,19 +60,18 @@ function serverApi(): Plugin {
       server.middlewares.use('/api/copilot', async (incoming, res) => {
         const req = incoming as unknown as NodeReq;
         const method = req.method ?? 'GET';
-        const refused = await guardCopilot(readPolyxEnv(env), method, headersOf(req));
-        if (refused) return send(res as unknown as NodeRes, refused);
-        const body = method === 'POST' ? await readBody(req) : null;
-        const r = await handleCopilotRequest({ url: env.ALARA_AGENT_URL, apiKey: env.ALARA_API_KEY }, method, body);
-        send(res as unknown as NodeRes, r);
+        const { result } = await serveCopilot(readAgentEnv(env), readPolyxEnv(env), method, headersOf(req), () => readBody(req));
+        send(res as unknown as NodeRes, result);
       });
       server.middlewares.use('/api/polyx', async (incoming, res) => {
         const req = incoming as unknown as NodeReq;
         const method = req.method ?? 'GET';
         // Mounted at /api/polyx, so req.url is "/<action>[?query]".
-        const action = (req.url ?? '').split('?')[0].split('/').filter(Boolean).pop() ?? '';
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        const action = url.pathname.split('/').filter(Boolean).pop() ?? '';
         const body = method === 'POST' ? await readBody(req) : null;
-        send(res as unknown as NodeRes, await handlePolyxRequest(readPolyxEnv(env), { method, action, headers: headersOf(req), body }));
+        const query = Object.fromEntries(url.searchParams);
+        send(res as unknown as NodeRes, await handlePolyxRequest(readPolyxEnv(env), { method, action, headers: headersOf(req), body, query }));
       });
     },
   };

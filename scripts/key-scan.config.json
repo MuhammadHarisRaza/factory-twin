@@ -1,0 +1,13 @@
+{
+  "$comment": "GC-034 key list. Names and labels only, never a value. The scan reads each value from the environment variable named in 'env' (or from an env file passed on the command line) and searches the built bundle and the project documents for it. 'last4' is the label's last 4 characters, used in reports.",
+  "bundle": "dist",
+  "documents": ["docs", "README.md"],
+  "keys": [
+    { "label": "AI Studio language model key (Qwen3-8B on Model Repo)", "env": "AI_STUDIO_LLM_KEY", "last4": "qGaQ" },
+    { "label": "AI Studio vision model key", "env": "VISION_API_KEY", "last4": null },
+    { "label": "Agent Builder agent API key", "env": "ALARA_API_KEY", "last4": null },
+    { "label": "Static MCP secret", "env": "ALARA_MCP_SECRET", "last4": null },
+    { "label": "Figures store token (read-write)", "env": "KV_REST_API_TOKEN", "last4": null },
+    { "label": "Figures store token (read-only)", "env": "KV_REST_API_READ_ONLY_TOKEN", "last4": null }
+  ]
+}

@@ -45,6 +45,7 @@ Everything above is preserved; the product is built around it.
 | Equipment / vehicle workspace (contextual KPIs, condition, technical details, camera streams) | `src/ui/equipment/` |
 | Production flow strip (Overview, reusable) | `src/ui/flow/` |
 | Copilot panel (page + global drawer) | `src/ui/copilot/`, `src/app/CopilotDrawer.tsx` |
+| Floating chat button: one definition, mounted once in `src/App.tsx`. It and the header's **Ask** both call `openChat` (one open state, `useApp.copilotOpen`, one chat). It is shown only with copilot read, and hidden when `/api/polyx/me` fails. `FloatingChatButton.test.tsx` fails if a second definition or a local copy appears (TC-018): run `npx vitest run src/ui/copilot/FloatingChatButton.test.tsx` | `src/ui/copilot/FloatingChatButton.tsx` |
 | 3D scene | `src/scene/` (vehicles: `SimVehicles.tsx`; selection: `Selectable.tsx`; status beacons, bottleneck, health/energy pins, inspection markers, product flow, vehicle route: `src/scene/status/`) |
 | Workspaces (each with pure derivation modules + tests where it computes anything) | `src/pages/` (`overview/`, `production/` incl. `stage/`, `quality/`, `fleet/`, `events/`, `copilot/`, `scenarios/` for the drawer) |
 

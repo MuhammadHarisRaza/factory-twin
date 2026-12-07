@@ -8,9 +8,14 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:predemo": "node scripts/predemo-check.mjs",
+    "scan:keys": "node scripts/key-scan.mjs",
+    "gate:release": "node scripts/release-gate.mjs",
+    "report:at3": "node scripts/at3-report.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.1",
     "@react-three/postprocessing": "^3.2.0",
@@ -21,6 +26,7 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "three": "^0.186.1",
+    "zod": "4.6.7",
     "zustand": "^5.0.15"
   },
   "devDependencies": {

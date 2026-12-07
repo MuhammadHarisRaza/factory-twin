@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ComponentType } from 'react';
+import { NoAccess } from './auth/NoAccess';
 import { Expand, Presentation, RotateCcw } from 'lucide-react';
 import { useTwin } from './store';
 import { PERIOD_WORKSPACES, WORKSPACES, WORKSPACE_BY_ID, useApp, type WorkspaceId } from './app/store';
@@ -95,19 +96,6 @@ function useReadableWorkspaces(workspace: WorkspaceId) {
     if (!allowed && ids.length) useApp.getState().go(ids[0], 'replace');
   }, [allowed, readable]);
   return { allowed, any: ids.length > 0 };
-}
-
-function NoAccess() {
-  return (
-    <div className="auth-screen">
-      <div className="auth-card">
-        <p className="auth-text">Your PolyX role does not include any part of the Factory Twin. Ask your PolyX administrator for access.</p>
-        <button type="button" className="btn" onClick={() => void useAuth.getState().signOut()}>
-          Sign out
-        </button>
-      </div>
-    </div>
-  );
 }
 
 export default function App() {

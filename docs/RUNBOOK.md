@@ -48,3 +48,17 @@ The route adds no new key or secret.
 - the function log shows `outcome: "signed_in"`.
 
 Opening the plain address in a private window must show the sign-in form.
+
+## Production sign-in setting (GC-004)
+
+`POLYX_AUTH_REQUIRED` must be unset or `true` in the **production** environment.
+
+| Value | Effect |
+|---|---|
+| unset or `true` | Sign-in required. **The only allowed values in production.** |
+| `optional` | Anyone with the link sees the app without signing in. Not allowed in production. |
+| `false` | No sign-in at all. Not allowed in production. |
+
+`npm run check:predemo` fails (exit 1, naming `POLYX_AUTH_REQUIRED`) for `false` or `optional`, and when a Poly-X setting is missing. A missing setting would lock the app with `POLYX_MISCONFIGURED`.
+
+Run it before every demo with the production values. It is item 1 of `docs/RELEASE-CHECKLIST.md`. It prints variable names and verdicts only, never a value.

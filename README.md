@@ -87,3 +87,6 @@ Keys (Factory Twin): `/` or `Ctrl+K` search · `1`–`0` camera views · `A` ale
 - `docs/ARCHITECTURE.md` — module map, the single operational state, routing, KPIs, simulation, OEE, events / evidence / reports, videos.
 - `docs/INTEGRATION.md` — signals, data sources, cameras (RTSP needs a gateway), reference videos, vision, copilot, what needs a backend.
 - `docs/PRESENTER.md` — a short presenter script for a live customer meeting.
+- `docs/poly-x-integration.md` — the PolyX sign-in as built: which file implements each requirement, the guard and its error codes, the routes and the settings.
+- `docs/RUNBOOK.md` — opening from Alara OS (handoff) and the production sign-in rule.
+- `docs/RELEASE-CHECKLIST.md` — the checks to run before a demo or release, including `npm run check:predemo`.

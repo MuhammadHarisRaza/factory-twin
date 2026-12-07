@@ -4,6 +4,7 @@
  *
  *   npm run check:predemo                       # reads the current environment
  *   npm run check:predemo -- .env.production.local   # or a file from `vercel env pull --environment=production`
+ *   npm run check:predemo -- --url https://factory-twin-fs94.vercel.app   # live checks (GC-038, scripts/predemo-live.mjs)
  *
  * It fails (exit 1) when production would not require sign-in:
  * - POLYX_AUTH_REQUIRED is 'false' or 'optional' (anyone with the link could use the app);
@@ -11,6 +12,7 @@
  * It prints variable names and verdicts only, never a value of a secret.
  */
 import { readFileSync } from 'node:fs';
+import { liveChecks, runChecks } from './predemo-live.mjs';
 
 /** Reads KEY=VALUE lines (quotes stripped); comments and blank lines are skipped. */
 export function parseEnvFile(text) {
@@ -46,7 +48,17 @@ export function checkProduction(env) {
   return results;
 }
 
+async function live(url) {
+  console.log(`Live pre-demo check against ${url}`);
+  const { results, failed, code } = await runChecks(liveChecks(url, { cookie: process.env.PREDEMO_COOKIE ?? '' }));
+  for (const r of results) console.log(`${r.ok ? (r.skipped ? 'SKIP' : 'PASS') : 'FAIL'}  ${r.name}: ${r.message}`);
+  console.log(code ? `Live pre-demo check failed: ${failed.join(', ')}.` : 'Live pre-demo check passed.');
+  return code;
+}
+
 function main(argv) {
+  const u = argv.indexOf('--url');
+  if (u > 0) return live(argv[u + 1]);
   const file = argv[2];
   const env = file ? parseEnvFile(readFileSync(file, 'utf8')) : process.env;
   const results = checkProduction(env);
@@ -60,4 +72,4 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1]?.endsWith('predemo-check.mjs')) process.exitCode = main(process.argv);
+if (process.argv[1]?.endsWith('predemo-check.mjs')) Promise.resolve(main(process.argv)).then((code) => (process.exitCode = code));

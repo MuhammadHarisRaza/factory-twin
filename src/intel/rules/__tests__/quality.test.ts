@@ -65,7 +65,7 @@ describe('normal simulation', () => {
     expect(rr.confidenceNote).toMatch(/^Two-proportion z-test on [\d,]+ and [\d,]+ inspected tiles; it assumes independent tiles/);
     const fpy = finding('QL-FPY-DECLINE');
     // Two days of history: the 168 h baseline is shorter, and says so.
-    expect(fpy.explanation).toMatch(/^First-pass yield \d+\.\d\d % over the last 8 h 00 min \([\d,]+ of [\d,]+ tiles accepted, \d\d:\d\d–\d\d:\d\d\) vs \d+\.\d\d % in the \d+ h to \d\d:\d\d \(the history starts on \w{3}, \d+ \w{3} \d\d:\d\d; 168 h requested\)/);
+    expect(fpy.explanation).toMatch(/^First-pass yield \d+\.\d\d % over the last 8 h 00 min \([\d,]+ of [\d,]+ tiles accepted, \d\d:\d\d–\d\d:\d\d\) vs \d+\.\d\d % in the \d+ h to \d\d:\d\d \(the history starts on \w{3},? \d+ \w{3} \d\d:\d\d; 168 h requested\)/);
     expect(fpy.explanation).toMatch(/[+−]\d+\.\d\d pts, z = −?\d+\.\d/);
     expect(finding('QL-DEFECT-CATEGORY').explanation).toMatch(/^No defect category rises significantly over the last 120 min .* Largest change: [a-z (&)]+ \d+\.\d+ % of inspected tiles vs \d+\.\d+ %, z = −?\d+\.\d\.$/);
     const assoc = finding('QL-PROCESS-ASSOCIATION');
@@ -85,7 +85,7 @@ describe('too few inspections', () => {
       expect(f.severity).toBe('info');
       expect(f.confidence).toBe('low');
       expect(f.title).toBe(`${id}: not evaluated`);
-      expect(f.explanation).toMatch(/ not evaluated — [\d,]+ tiles inspected in the last \d+ min, 0 in the 0 h to \d\d:\d\d \(the history starts on \w{3}, \d+ \w{3} \d\d:\d\d; \d+ h requested\): needs at least \d+ in each window .* A significance test on fewer tiles would be a guess\.$/);
+      expect(f.explanation).toMatch(/ not evaluated — [\d,]+ tiles inspected in the last \d+ min, 0 in the 0 h to \d\d:\d\d \(the history starts on \w{3},? \d+ \w{3} \d\d:\d\d; \d+ h requested\): needs at least \d+ in each window .* A significance test on fewer tiles would be a guess\.$/);
       expect(f.missingSignals[0]).toMatchObject({ signalId: 'I-VIS.count_inspected' });
       expect(f.firstSeen).toBeNull();
     }

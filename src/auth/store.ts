@@ -10,7 +10,7 @@
  */
 import { create } from 'zustand';
 import type { Authz } from '../../server/polyx';
-import { getJson } from './api';
+import { apiFetch, getJson } from './api';
 import type { Access, ModuleId } from './modules';
 
 export type AuthMode = 'required' | 'optional' | 'disabled' | 'misconfigured';
@@ -69,8 +69,16 @@ export const useAuth = create<AuthState>((set, get) => ({
           set({ status: nobody(config.mode), mode: config.mode, config, user: null });
           return;
         }
-        const me = await getJson<{ user: AuthUser | null }>('/api/polyx/me', { auth: true });
-        const user = me?.user ?? null;
+        // A failed /api/polyx/me (503, network error, unreadable body) is not "nobody signed in":
+        // it shows the retry screen, so nothing is granted on a failure (GC-005 T3, GC-009 T4).
+        const r = await apiFetch('/api/polyx/me', { cache: 'no-store' });
+        // 401: the session is over (apiFetch already tried a refresh) — that is nobody signed in.
+        const me = r.status === 401 ? { user: null } : r.ok ? ((await r.json().catch(() => null)) as { user?: AuthUser | null } | null) : null;
+        if (!me || !('user' in me)) {
+          set({ status: 'error', mode: config.mode, config, user: null });
+          return;
+        }
+        const user = me.user ?? null;
         set({ mode: config.mode, config, user, status: user ? 'signedIn' : nobody(config.mode), loginOpen: false });
       } catch {
         set({ status: 'error' });

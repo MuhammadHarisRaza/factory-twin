@@ -1,0 +1,171 @@
+{
+  "$comment": "GC-036 acceptance test 3. Fill questions and target only from the project owner's written confirmation (with its reference). Then run each question 3 times on the deployed copilot and fill each attempt: reported (figure in the answer), data (the same figure read from the app, not from the answer), inCode (true if the figure is in the code node output), seconds (response time), status (HTTP status; on 401/403/502/503/504 leave reported null). Then run npm run report:at3 -- --write.",
+  "questions": [
+    {
+      "id": "Q1",
+      "text": null,
+      "confirmation": null
+    },
+    {
+      "id": "Q2",
+      "text": null,
+      "confirmation": null
+    },
+    {
+      "id": "Q3",
+      "text": null,
+      "confirmation": null
+    },
+    {
+      "id": "Q4",
+      "text": null,
+      "confirmation": null
+    },
+    {
+      "id": "Q5",
+      "text": null,
+      "confirmation": null
+    }
+  ],
+  "target": {
+    "seconds": null,
+    "confirmation": null
+  },
+  "attempts": [
+    {
+      "n": 1,
+      "question": "Q1",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 2,
+      "question": "Q1",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 3,
+      "question": "Q1",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 4,
+      "question": "Q2",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 5,
+      "question": "Q2",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 6,
+      "question": "Q2",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 7,
+      "question": "Q3",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 8,
+      "question": "Q3",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 9,
+      "question": "Q3",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 10,
+      "question": "Q4",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 11,
+      "question": "Q4",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 12,
+      "question": "Q4",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 13,
+      "question": "Q5",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 14,
+      "question": "Q5",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    },
+    {
+      "n": 15,
+      "question": "Q5",
+      "reported": null,
+      "data": null,
+      "inCode": null,
+      "seconds": null,
+      "status": null
+    }
+  ]
+}

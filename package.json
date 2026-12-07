@@ -11,7 +11,8 @@
     "test": "vitest run",
     "check:predemo": "node scripts/predemo-check.mjs",
     "scan:keys": "node scripts/key-scan.mjs",
-    "gate:release": "node scripts/release-gate.mjs"
+    "gate:release": "node scripts/release-gate.mjs",
+    "report:at3": "node scripts/at3-report.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",

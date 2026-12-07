@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { openChat } from '../ui/copilot/FloatingChatButton';
 import {
   Bot,
   Box,
@@ -219,7 +220,7 @@ export function Header({ title, period = false, actions, showTitle = true }: { t
       <div className="spacer" />
       {actions}
       {canAsk && (
-        <button className="btn" onClick={() => useApp.getState().openCopilot()} title="Ask the Copilot about what is on screen (rule-based analysis of the simulated plant, plus a language-model agent when one is configured on the server)">
+        <button className="btn" onClick={openChat} title="Ask the Copilot about what is on screen (rule-based analysis of the simulated plant, plus a language-model agent when one is configured on the server)">
           <MessageSquareText size={14} />
           <span className="btn-label">Ask</span>
         </button>

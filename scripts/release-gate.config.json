@@ -1,0 +1,8 @@
+{
+  "$comment": "GC-035 release gate settings. base: the commit the release is compared with (the commit Alara Code indexed, or the branch the release merges into). protectedPaths: the simulation and 3D twin, which this project must not change. confirmations: the project owner's written confirmations for each video in videoDir.",
+  "testCommand": ["npx", "vitest", "run"],
+  "base": "origin/main",
+  "protectedPaths": ["src/sim", "src/scene", "src/twin"],
+  "videoDir": "public/videos",
+  "confirmations": "docs/video-confirmations.json"
+}

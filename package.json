@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check:predemo": "node scripts/predemo-check.mjs",
-    "scan:keys": "node scripts/key-scan.mjs"
+    "scan:keys": "node scripts/key-scan.mjs",
+    "gate:release": "node scripts/release-gate.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",

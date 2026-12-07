@@ -1,0 +1,4 @@
+{
+  "$comment": "GC-035: one entry per video the project owner has confirmed in writing for the demo. Fill only from a written confirmation: videoId, file (as in public/videos), confirmedBy, date (YYYY-MM-DD) and reference (where the written confirmation is kept). A video in public/videos without an entry fails the release gate.",
+  "confirmations": []
+}

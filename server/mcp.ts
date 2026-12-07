@@ -87,8 +87,13 @@ export function buildServer(env: McpEnv, sessionId: string | null): McpServer {
       return result!;
     });
 
-  tool('get_production_counts', 'Production counts', 'The headline production KPIs (good output, target attainment, OEE, first-pass quality, active issues) for the period the presenter is looking at, exactly as shown on screen.', (p) =>
-    p.kpis.length ? ['Headline KPIs:', ...p.kpis.map((k) => `- ${k}`)] : ['No KPI figures were captured with this question.']);
+  tool('get_production_counts', 'Production counts', 'The headline production KPIs (good output, target attainment, OEE, first-pass quality, active issues) for the current shift, plus the KPI cards of the Production, Quality or Fleet workspace for the period picked there, exactly as shown on screen.', (p) =>
+    p.kpis.length || p.workspaceKpis.length
+      ? [
+          ...(p.kpis.length ? ['Headline KPIs (current shift):', ...p.kpis.map((k) => `- ${k}`)] : []),
+          ...(p.workspaceKpis.length ? ['', `${p.workspaceKpisHeading}:`, ...p.workspaceKpis.map((k) => `- ${k}`)] : []),
+        ]
+      : ['No KPI figures were captured with this question.']);
 
   tool('get_line_status', 'Line status', 'The state of each stage of the tile line and its equipment (running, stopped, fault, planned stop and so on).', (p) =>
     p.lineStatus.length ? ['Line status:', ...p.lineStatus.map((l) => `- ${l}`)] : ['No line status was captured with this question.']);

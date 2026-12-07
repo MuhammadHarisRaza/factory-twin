@@ -119,6 +119,16 @@ describe('MCP server: the read tools (GC-021, GC-023)', () => {
     }
   });
 
+  it('get_production_counts also returns the workspace cards for the period on screen, verbatim (GC-013, TC-044)', async () => {
+    const withWorkspace = [FIGURES, 'Workspace KPIs (Production, Today, simulated):', '- Good output: 30 120 tiles · target 31 000 · Behind', '- Reject rate: 2.4 %'].join('\n');
+    mockStore(() => JSON.stringify({ v: 1, context: withWorkspace, writtenAt: '2026-12-07T10:00:00.000Z' }));
+    const text = await textOf(await call('get_production_counts'));
+    expect(text).toContain('- Good output: 12 480 tiles · target 13 000 · Behind');
+    expect(text).toContain('Workspace KPIs (Production, Today, simulated):');
+    expect(text).toContain('- Good output: 30 120 tiles · target 31 000 · Behind');
+    expect(text).toContain('- Reject rate: 2.4 %');
+  });
+
   it('says the demo holds no orders instead of inventing any', async () => {
     mockStore(stored);
     expect(await textOf(await call('list_orders'))).toMatch(/no production or sales order records/);

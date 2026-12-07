@@ -67,6 +67,8 @@ export async function storeCommand(url: string, token: string, command: (string 
 /** Section headings written by agentContext (src/ui/copilot/agent.ts). A test keeps the two in step. */
 export const HEADINGS = {
   kpis: 'Headline KPIs (current shift, simulated):',
+  /** Prefix of "Workspace KPIs (<workspace>, <period>, simulated):", sent when asked from Production, Quality or Fleet. */
+  workspaceKpisPrefix: 'Workspace KPIs (',
   lineStatus: 'Line status (simulated):',
   openIssues: 'Open issues needing attention (simulated events):',
   noOpenIssues: 'Open issues needing attention: none.',
@@ -79,6 +81,10 @@ export type FigureParts = {
   header: string[];
   /** The five Overview KPI cards, one line each, exactly as shown. */
   kpis: string[];
+  /** The heading of the workspace cards ("Workspace KPIs (Production, Today, simulated):"), or null. */
+  workspaceKpisHeading: string | null;
+  /** The KPI cards of the workspace asked from, for the period picked on screen. */
+  workspaceKpis: string[];
   /** Each line stage and the state of its equipment. */
   lineStatus: string[];
   /** The open issues needing attention (empty when there are none). */
@@ -89,11 +95,15 @@ export type FigureParts = {
 
 /** Splits the figures text into its parts. Lines are kept verbatim, so every figure stays as shown. */
 export function parseFigures(context: string): FigureParts {
-  const parts: FigureParts = { header: [], kpis: [], lineStatus: [], openIssues: [], noOpenIssues: false };
-  let section: 'header' | 'kpis' | 'lineStatus' | 'openIssues' | 'other' = 'header';
+  const parts: FigureParts = { header: [], kpis: [], workspaceKpisHeading: null, workspaceKpis: [], lineStatus: [], openIssues: [], noOpenIssues: false };
+  let section: 'header' | 'kpis' | 'workspaceKpis' | 'lineStatus' | 'openIssues' | 'other' = 'header';
   for (const raw of context.split('\n')) {
     const line = raw.trimEnd();
     if (line === HEADINGS.kpis) section = 'kpis';
+    else if (line.startsWith(HEADINGS.workspaceKpisPrefix) && line.endsWith(':')) {
+      section = 'workspaceKpis';
+      parts.workspaceKpisHeading = line.slice(0, -1);
+    }
     else if (line === HEADINGS.lineStatus) section = 'lineStatus';
     else if (line === HEADINGS.openIssues) section = 'openIssues';
     else if (line === HEADINGS.noOpenIssues) {

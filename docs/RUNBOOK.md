@@ -62,3 +62,29 @@ Opening the plain address in a private window must show the sign-in form.
 `npm run check:predemo` fails (exit 1, naming `POLYX_AUTH_REQUIRED`) for `false` or `optional`, and when a Poly-X setting is missing. A missing setting would lock the app with `POLYX_MISCONFIGURED`.
 
 Run it before every demo with the production values. It is item 1 of `docs/RELEASE-CHECKLIST.md`. It prints variable names and verdicts only, never a value.
+
+## Key scan (GC-034)
+
+`npm run scan:keys` searches for the value of each key listed in `scripts/key-scan.config.json`. That file holds labels, variable names and last 4 characters only. The scan covers:
+- the built browser bundle (`dist/`);
+- the project documents (`docs/`, `README.md`).
+
+**Running it:**
+1. `npm run build`
+2. `vercel env pull --environment=production .env.production.local`. The file is git-ignored; delete it afterwards.
+3. `npm run scan:keys -- --env .env.production.local`
+4. Optionally, add `--docs <folder>` to scan more document folders, for example the local project documents.
+
+**Reading the output:**
+
+| Line | Meaning |
+|---|---|
+| `PASS  0 key matches` | Clean. Exit 0. |
+| `LEAK  <label> (…last4) found in bundle/documents: <file>` | That key's value is in that file. Exit 1. **Do not merge.** Remove the value, then rotate the key, because it must be treated as exposed. |
+| `FAIL  … (fail closed)` | The key list, the bundle or a document folder could not be read, or no key value was available. Exit 2. **Do not merge.** |
+| `SKIP  <label>` | That key has no value in the environment used, so it was not searched. |
+| `WARN  <label>` | The value found does not end in the recorded last 4 characters. Check that the right key was pulled. |
+
+The output names each key only as label plus last 4 characters, never by value.
+
+**Follow-up (open question):** run the scan automatically in CI. This waits for the client to name a CI runner, so nothing is built for it yet.

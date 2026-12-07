@@ -35,6 +35,7 @@ const send = (res: NodeRes, r: HttpResult) => {
   if (r.setCookies?.length) res.setHeader('set-cookie', r.setCookies);
   if (r.location) {
     res.setHeader('location', r.location);
+    res.setHeader('referrer-policy', 'no-referrer');
     return res.end();
   }
   res.setHeader('content-type', 'application/json');
@@ -68,9 +69,11 @@ function serverApi(): Plugin {
         const req = incoming as unknown as NodeReq;
         const method = req.method ?? 'GET';
         // Mounted at /api/polyx, so req.url is "/<action>[?query]".
-        const action = (req.url ?? '').split('?')[0].split('/').filter(Boolean).pop() ?? '';
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        const action = url.pathname.split('/').filter(Boolean).pop() ?? '';
         const body = method === 'POST' ? await readBody(req) : null;
-        send(res as unknown as NodeRes, await handlePolyxRequest(readPolyxEnv(env), { method, action, headers: headersOf(req), body }));
+        const query = Object.fromEntries(url.searchParams);
+        send(res as unknown as NodeRes, await handlePolyxRequest(readPolyxEnv(env), { method, action, headers: headersOf(req), body, query }));
       });
     },
   };
